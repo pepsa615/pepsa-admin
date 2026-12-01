@@ -3,6 +3,7 @@ import { ErrorState, LoadingState, StatusBadge } from '../components/States.js';
 import { asRecords, scalar, type JsonRecord } from '../components/OpsUi.js';
 import { api } from '../core/api.js';
 import { useAsync } from '../core/useAsync.js';
+import { useLocation } from 'react-router-dom';
 
 const PLATFORM = 'pepsa-payment';
 
@@ -29,7 +30,8 @@ export function PaymentFinanceOverviewPage() {
 
 type DataPageProps = { title: string; description: string; operation: string; root?: string; columns: Array<[string, string[]]> };
 function FinanceDataPage({ title, description, operation, root, columns }: DataPageProps) {
-  const result = useAsync(() => api.operation<unknown>(PLATFORM, operation), [operation]);
+  const location = useLocation();
+  const result = useAsync(() => api.operation<unknown>(PLATFORM, operation, location.search), [operation, location.search]);
   const payload = result.data as JsonRecord | undefined;
   const rows = root && payload ? asRecords(payload[root]) : asRecords(result.data);
   return <Page eyebrow="Pepsa Payment · Finance" title={title} description={description}>

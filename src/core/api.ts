@@ -146,7 +146,7 @@ export const setStepUpHandler = (handler?: () => Promise<void>) => {
   stepUpHandler = handler;
 };
 
-async function request<T>(path: string, init: RequestInit = {}, retriedAfterStepUp = false): Promise<T> {
+async function request<T>(path: string, init: RequestInit = {}, retriedAfterStepUp = false, retriedAfterRateLimit = false): Promise<T> {
   const response = await fetch(`${apiBaseUrl}${path}`, {
     ...init,
     credentials: 'include',
@@ -158,6 +158,11 @@ async function request<T>(path: string, init: RequestInit = {}, retriedAfterStep
     },
   });
   if (response.status === 204) return undefined as T;
+  if (response.status === 429 && !retriedAfterRateLimit && (!init.method || init.method === 'GET')) {
+    const retryAfter = Number(response.headers.get('retry-after') ?? '1');
+    await new Promise((resolve) => window.setTimeout(resolve, Math.min(5, Math.max(1, retryAfter)) * 1_000));
+    return request<T>(path, init, retriedAfterStepUp, true);
+  }
   const body = (await response.json().catch(() => ({}))) as {
     data?: T;
     error?: { code?: string; message?: string };
@@ -175,7 +180,7 @@ async function request<T>(path: string, init: RequestInit = {}, retriedAfterStep
       stepUpHandler
     ) {
       await stepUpHandler();
-      return request<T>(path, init, true);
+      return request<T>(path, init, true, retriedAfterRateLimit);
     }
     throw error;
   }

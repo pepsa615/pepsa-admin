@@ -48,6 +48,7 @@ const paymentNavigation = [
     'payment.finance.read',
     'finance-overview',
   ],
+  ['/p/pepsa-payment/accounts', 'Accounts', 'payment.accounts.read', 'finance-accounts'],
   ['/p/pepsa-payment/transactions', 'Transactions', 'payment.transactions.read', 'finance-transactions'],
   ['/p/pepsa-payment/ledger', 'Ledger', 'payment.ledger.read', 'finance-journals'],
   ['/p/pepsa-payment/levies', 'Charges & levies', 'payment.levies.read', 'finance-levies'],
@@ -94,9 +95,13 @@ const vendorNavigation = [
   ['/p/vendor/audit', 'Vendor audit', 'vendor.audit.read', 'overview-read'],
 ] as const;
 const riderNavigation = [
+  ['/p/rider/applications', 'Applications', 'rider.applications.read', 'applications-list'],
   ['/p/rider/wallet-provisioning', 'Wallet provisioning', 'rider.provisioning.read', 'wallet-provisioning-list'],
   ['/p/rider/insurance-claims', 'Insurance claims', 'rider.insurance.read', 'insurance-claims-list'],
   ['/p/rider/onboarding-documents', 'Onboarding documents', 'rider.onboarding.read', 'onboarding-documents-list'],
+] as const;
+const customerNavigation = [
+  ['/p/customer/customers', 'Customers', 'customer.customers.read', 'customers-list'],
 ] as const;
 
 export function AppShell() {
@@ -196,6 +201,9 @@ export function AppShell() {
                 </NavLink>
               ))}
           {selectedPlatform?.key === 'rider' && riderNavigation
+            .filter(([, , permission, operation]) => navVisible(permission, operation))
+            .map(([to, label]) => <NavLink key={to} to={to}>{label}</NavLink>)}
+          {selectedPlatform?.key === 'customer' && customerNavigation
             .filter(([, , permission, operation]) => navVisible(permission, operation))
             .map(([to, label]) => <NavLink key={to} to={to}>{label}</NavLink>)}
         </nav>

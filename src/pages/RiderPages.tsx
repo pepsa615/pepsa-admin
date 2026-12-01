@@ -7,6 +7,7 @@ import { EmptyState, ErrorState, LoadingState, StatusBadge } from '../components
 import { api } from '../core/api.js';
 import { criticalRequestMessage, executeCriticalOperation } from '../core/criticalOperation.js';
 import { useAsync } from '../core/useAsync.js';
+import { Link, useParams } from 'react-router-dom';
 
 const PLATFORM = 'rider';
 
@@ -51,5 +52,34 @@ export function RiderInsuranceClaimsPage() {
     {message ? <p className="banner success">{message}</p> : null}
     {list.loading ? <LoadingState /> : list.error ? <ErrorState error={list.error} retry={list.reload} /> : !rows.length ? <EmptyState title="No insurance claims" description="No rider claims await review." /> : <div className="table-panel"><table><thead><tr><th>Rider</th><th>Reason</th><th>Status</th><th>Submitted</th><th /></tr></thead><tbody>{rows.map((row) => { const id = pickString(row, 'id') ?? ''; const rider = row.rider && typeof row.rider === 'object' ? row.rider as Record<string, unknown> : {}; return <tr key={id}><td>{pickString(rider, 'name') ?? pickString(row, 'riderId') ?? '—'}</td><td>{pickString(row, 'reason') ?? '—'}</td><td><StatusBadge value={pickString(row, 'status') ?? 'unknown'} /></td><td>{formatMaybeDate(row.createdAt ?? row.created_at)}</td><td><div className="inline-actions"><button className="text-link" disabled={!auth.can('rider.insurance.manage')} onClick={() => void review(id, 'APPROVED')}>Approve</button><button className="text-link" disabled={!auth.can('rider.insurance.manage')} onClick={() => void review(id, 'REJECTED')}>Reject</button></div></td></tr>; })}</tbody></table></div>}
     {stepUp ? <StepUpDialog close={() => setStepUp(false)} /> : null}
+  </Page>;
+}
+
+export function RiderApplicationsPage() {
+  const [search, setSearch] = useState('');
+  const list = useAsync(() => api.operation<unknown>(PLATFORM, 'applications-list', search ? `?search=${encodeURIComponent(search)}` : ''), [search]);
+  const rows = asRecords(list.data);
+  return <Page eyebrow="Rider intake" title="Rider applications" description="Review public applicants and connect suitable candidates to an available vendor.">
+    <div className="filter-bar"><label>Search<input value={search} onChange={(event) => setSearch(event.target.value)} placeholder="Name, phone, or reference"/></label></div>
+    {list.loading ? <LoadingState/> : list.error ? <ErrorState error={list.error} retry={list.reload}/> : !rows.length ? <EmptyState title="No rider applications" description="New public applications will appear here."/> : <div className="table-panel"><table><thead><tr><th>Applicant</th><th>Phone</th><th>Preferred vehicle</th><th>Status</th><th>Submitted</th><th/></tr></thead><tbody>{rows.map((row) => { const id = pickString(row, 'id') ?? ''; return <tr key={id}><td><strong>{pickString(row, 'fullName') ?? 'Unnamed applicant'}</strong><br/><small>{pickString(row, 'reference')}</small></td><td>{pickString(row, 'phone') ?? '—'}</td><td>{pickString(row, 'preferredVehicle')?.replaceAll('_', ' ') ?? 'No preference'}</td><td><StatusBadge value={pickString(row, 'status') ?? 'unknown'}/></td><td>{formatMaybeDate(row.createdAt)}</td><td><Link className="text-link" to={`/p/rider/applications/${id}`}>Review</Link></td></tr>; })}</tbody></table></div>}
+  </Page>;
+}
+
+export function RiderApplicationDetailPage() {
+  const auth = useAuth();
+  const { applicationId = '' } = useParams();
+  const detail = useAsync(() => api.operation<Record<string, unknown>>(PLATFORM, 'application-get', `?applicationId=${encodeURIComponent(applicationId)}`), [applicationId]);
+  const [vendorId, setVendorId] = useState('');
+  const [note, setNote] = useState('');
+  const [message, setMessage] = useState('');
+  const vendors = detail.data && Array.isArray(detail.data.vendorSuggestions) ? detail.data.vendorSuggestions as Array<Record<string, unknown>> : [];
+  const review = async (decision: 'IN_REVIEW' | 'REJECTED' | 'ASSIGNED') => {
+    await api.mutate(PLATFORM, 'application-review', note, { applicationId, decision, note, ...(decision === 'ASSIGNED' ? { vendorId } : {}), actorId: auth.session?.user.id });
+    setMessage('Application review saved.');
+    await detail.reload();
+  };
+  return <Page eyebrow="Rider application" title={pickString(detail.data ?? {}, 'fullName') ?? 'Applicant review'} description="Restricted identity summary and vendor placement decision.">
+    {message ? <p className="banner success">{message}</p> : null}
+    {detail.loading ? <LoadingState/> : detail.error ? <ErrorState error={detail.error} retry={detail.reload}/> : detail.data ? <><div className="detail-grid"><article className="panel"><h2>Applicant</h2><dl><dt>Reference</dt><dd>{pickString(detail.data, 'reference')}</dd><dt>Phone</dt><dd>{pickString(detail.data, 'phone')}</dd><dt>Email</dt><dd>{pickString(detail.data, 'email') ?? 'Not provided'}</dd><dt>Date of birth</dt><dd>{formatMaybeDate(detail.data.dateOfBirth)}</dd><dt>Gender</dt><dd>{pickString(detail.data, 'gender')}</dd><dt>NIN</dt><dd>{pickString(detail.data, 'ninMasked')}</dd><dt>Address</dt><dd>{pickString(detail.data, 'residentialAddress')}</dd><dt>Status</dt><dd><StatusBadge value={pickString(detail.data, 'status') ?? 'unknown'}/></dd></dl></article><article className="panel"><h2>Review decision</h2><label>Vendor<select value={vendorId} onChange={(event) => setVendorId(event.target.value)}><option value="">Select an available vendor</option>{vendors.map((vendor) => <option key={String(vendor.id)} value={String(vendor.id)}>{String(vendor.name)}</option>)}</select></label><label>Review note<textarea value={note} onChange={(event) => setNote(event.target.value)} placeholder="Explain the decision"/></label><div className="inline-actions"><button className="button secondary" disabled={note.trim().length < 5} onClick={() => void review('IN_REVIEW')}>Mark in review</button><button className="button secondary" disabled={note.trim().length < 5} onClick={() => void review('REJECTED')}>Reject</button><button className="button primary" disabled={!vendorId || note.trim().length < 5} onClick={() => void review('ASSIGNED')}>Assign vendor</button></div></article></div></> : null}
   </Page>;
 }
