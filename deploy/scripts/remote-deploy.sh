@@ -30,4 +30,7 @@ fi
 mv "$next_dist" "$deploy_root/dist"
 rm -rf "$prev_dist"
 
+# Nginx must be able to traverse the repository root to serve dist/.
+chmod 755 "$deploy_root"
+
 echo "Admin frontend built at $(git rev-parse --short HEAD) → $deploy_root/dist"
