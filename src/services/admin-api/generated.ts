@@ -158,7 +158,15 @@ export interface paths {
                 path?: never;
                 cookie?: never;
             };
-            requestBody?: never;
+            requestBody: {
+                content: {
+                    "application/json": {
+                        token: string;
+                        password: string;
+                        mfaCode: string;
+                    };
+                };
+            };
             responses: {
                 /** @description Password reset and sessions revoked */
                 204: {

@@ -85,6 +85,52 @@ describe('admin authentication boundary', () => {
     expect(screen.getByLabelText('Email address')).toHaveAttribute('type', 'email');
   });
 
+  it('waits for the emailed recovery link instead of requesting a token', async () => {
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async (input: RequestInfo | URL) => {
+        if (String(input).endsWith('/auth/password-recovery'))
+          return new Response(JSON.stringify({ data: {} }), { status: 202 });
+        return new Response(
+          JSON.stringify({ error: { code: 'UNAUTHENTICATED', message: 'Sign in required' } }),
+          { status: 401 },
+        );
+      }),
+    );
+    render(
+      <MemoryRouter initialEntries={['/login']}>
+        <App />
+      </MemoryRouter>,
+    );
+    fireEvent.click(screen.getByRole('button', { name: 'Forgot your password?' }));
+    fireEvent.change(screen.getByLabelText('Email address'), {
+      target: { value: 'admin@example.com' },
+    });
+    fireEvent.click(screen.getByRole('button', { name: 'Send recovery link' }));
+    expect(await screen.findByRole('heading', { name: 'Check your email' })).toBeVisible();
+    expect(screen.queryByLabelText('Recovery token')).not.toBeInTheDocument();
+  });
+
+  it('uses the recovery-link secret internally without rendering a token field', async () => {
+    vi.stubGlobal(
+      'fetch',
+      vi.fn().mockResolvedValue(
+        new Response(
+          JSON.stringify({ error: { code: 'UNAUTHENTICATED', message: 'Sign in required' } }),
+          { status: 401 },
+        ),
+      ),
+    );
+    render(
+      <MemoryRouter initialEntries={[`/login#reset=${'t'.repeat(43)}`]}>
+        <App />
+      </MemoryRouter>,
+    );
+    expect(await screen.findByRole('heading', { name: 'Set a new password' })).toBeVisible();
+    expect(screen.queryByLabelText('Recovery token')).not.toBeInTheDocument();
+    expect(screen.getByLabelText('New password')).toHaveAttribute('minlength', '8');
+  });
+
   it('finishes first-time MFA enrollment after recovery codes are acknowledged', async () => {
     let verified = false;
     vi.stubGlobal(

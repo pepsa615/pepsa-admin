@@ -1,22 +1,31 @@
-import { useState, type FormEvent } from 'react';
-import { Navigate, useSearchParams } from 'react-router-dom';
+import { useEffect, useState, type FormEvent } from 'react';
+import { Navigate, useLocation, useNavigate } from 'react-router-dom';
 import { useAuth } from '../app/AuthContext.js';
 import { QrCode } from '../components/QrCode.js';
 import { api } from '../core/api.js';
 
 export function LoginPage() {
   const auth = useAuth();
-  const [search] = useSearchParams();
-  const initialResetToken = search.get('reset') ?? '';
-  const [stage, setStage] = useState<'password' | 'mfa' | 'codes' | 'recovery' | 'reset'>(
-    initialResetToken ? 'reset' : 'password',
+  const location = useLocation();
+  const navigate = useNavigate();
+  const [initialResetToken] = useState(
+    () =>
+      new URLSearchParams(location.hash.replace(/^#/, '')).get('reset') ??
+      new URLSearchParams(location.search).get('reset') ??
+      '',
   );
-  const [resetToken, setResetToken] = useState(initialResetToken);
+  const [stage, setStage] = useState<
+    'password' | 'mfa' | 'codes' | 'recovery' | 'recovery-sent' | 'reset'
+  >(initialResetToken ? 'reset' : 'password');
+  const [resetToken] = useState(initialResetToken);
   const [usingRecovery, setUsingRecovery] = useState(false);
   const [recoveryCodes, setRecoveryCodes] = useState<string[]>([]);
   const [error, setError] = useState('');
   const [busy, setBusy] = useState(false);
   const [enrollment, setEnrollment] = useState<{ secret: string; uri: string }>();
+  useEffect(() => {
+    if (initialResetToken) navigate('/login', { replace: true });
+  }, [initialResetToken, navigate]);
   if (auth.session && stage !== 'codes') return <Navigate to="/overview" replace />;
   const completeEnrollment = async () => {
     setBusy(true);
@@ -47,12 +56,11 @@ export function LoginPage() {
           setStage('codes');
         }
       } else if (stage === 'recovery') {
-        const result = await api.requestPasswordRecovery(String(form.get('email')));
-        setResetToken(result.developmentToken ?? '');
-        setStage('reset');
+        await api.requestPasswordRecovery(String(form.get('email')));
+        setStage('recovery-sent');
       } else if (stage === 'reset') {
         await api.resetPassword(
-          String(form.get('token')),
+          resetToken,
           String(form.get('password')),
           String(form.get('mfaCode')),
         );
@@ -90,7 +98,7 @@ export function LoginPage() {
             <p className="eyebrow">
               {stage === 'password'
                 ? 'Administrator sign in'
-                : stage === 'recovery' || stage === 'reset'
+                : stage === 'recovery' || stage === 'recovery-sent' || stage === 'reset'
                   ? 'Account recovery'
                   : stage === 'codes'
                     ? 'Recovery kit'
@@ -101,6 +109,8 @@ export function LoginPage() {
                 ? 'Welcome back'
                 : stage === 'recovery'
                   ? 'Recover your account'
+                  : stage === 'recovery-sent'
+                    ? 'Check your email'
                   : stage === 'reset'
                     ? 'Set a new password'
                     : stage === 'codes'
@@ -113,9 +123,11 @@ export function LoginPage() {
               {stage === 'password'
                 ? 'Use your internal administrator credentials.'
                 : stage === 'recovery'
-                  ? 'We will send a short-lived recovery token to your verified work email.'
+                  ? 'We will send a short-lived recovery link to your verified work email.'
+                  : stage === 'recovery-sent'
+                    ? 'If the address belongs to an active administrator, a password reset link has been sent. Open that link to continue.'
                   : stage === 'reset'
-                    ? 'Confirm the recovery token and current authenticator code.'
+                    ? 'Choose a new password and confirm your current authenticator code.'
                     : stage === 'codes'
                       ? 'Store these single-use codes in your approved password manager. They will not be shown again.'
                       : 'Open your authenticator app and enter the current six-digit code.'}
@@ -137,7 +149,7 @@ export function LoginPage() {
                 <input
                   name="password"
                   type="password"
-                  minLength={12}
+                  minLength={8}
                   autoComplete="current-password"
                   required
                 />
@@ -151,20 +163,11 @@ export function LoginPage() {
           ) : stage === 'reset' ? (
             <>
               <label>
-                Recovery token
-                <input
-                  name="token"
-                  value={resetToken}
-                  onChange={(event) => setResetToken(event.target.value)}
-                  required
-                />
-              </label>
-              <label>
                 New password
                 <input
                   name="password"
                   type="password"
-                  minLength={14}
+                  minLength={8}
                   autoComplete="new-password"
                   required
                 />
@@ -233,6 +236,10 @@ export function LoginPage() {
             >
               {busy ? 'Finishing…' : 'I saved these codes'}
             </button>
+          ) : stage === 'recovery-sent' ? (
+            <button type="button" className="button primary" onClick={() => setStage('password')}>
+              Back to sign in
+            </button>
           ) : (
             <button className="button primary" disabled={busy}>
               {busy
@@ -240,7 +247,7 @@ export function LoginPage() {
                 : stage === 'password'
                   ? 'Continue securely'
                   : stage === 'recovery'
-                    ? 'Send recovery token'
+                    ? 'Send recovery link'
                     : stage === 'reset'
                       ? 'Reset password'
                       : 'Verify and sign in'}

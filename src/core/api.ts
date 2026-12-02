@@ -229,7 +229,7 @@ export const api = {
       body: JSON.stringify({ email, password }),
     }),
   requestPasswordRecovery: (email: string) =>
-    request<{ developmentToken?: string }>('/auth/password-recovery', {
+    request<Record<string, never>>('/auth/password-recovery', {
       method: 'POST',
       body: JSON.stringify({ email }),
     }),
