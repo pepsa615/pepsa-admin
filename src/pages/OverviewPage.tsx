@@ -5,6 +5,7 @@ import { useAsync } from '../core/useAsync.js';
 import { ErrorState, LoadingState, StatusBadge } from '../components/States.js';
 import { Page } from '../components/Page.js';
 import { useAuth } from '../app/AuthContext.js';
+import { AnalyticsCard, BarChart, DonutChart } from '../components/Analytics.js';
 
 export function OverviewPage() {
   const auth = useAuth();
@@ -64,6 +65,14 @@ export function OverviewPage() {
           <strong>{formatMoney(data.finance.walletBalance, data.finance.currency)}</strong>
           <small>{formatMoney(data.finance.reservedBalance, data.finance.currency)} reserved</small>
         </article>
+      </div>
+      <div className="analytics-grid">
+        <AnalyticsCard title="Operations at a glance" description="Live BAS workload">
+          <BarChart data={[{ label: 'Businesses', value: data.businesses.total }, { label: 'Active orders', value: data.orders.active, color: '#355e4a' }, { label: 'Reviews', value: data.businesses.pendingReview, color: '#d59b31' }, { label: 'Exceptions', value: data.orders.exceptions }]} />
+        </AnalyticsCard>
+        <AnalyticsCard title="Order posture" description="Active versus attention required">
+          <DonutChart centerLabel="orders" centerValue={data.orders.total} data={[{ label: 'Active', value: data.orders.active, color: '#355e4a' }, { label: 'Exceptions', value: data.orders.exceptions }, { label: 'Other', value: Math.max(0, data.orders.total - data.orders.active - data.orders.exceptions), color: '#69736d' }]} />
+        </AnalyticsCard>
       </div>
       <div className="content-grid">
         <section className="panel panel--wide">

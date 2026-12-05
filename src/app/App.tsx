@@ -54,10 +54,10 @@ import {
   VendorProvisioningPage,
 } from '../pages/VendorPages.js';
 import { AuthProvider, useAuth } from './AuthContext.js';
-import { RiderApplicationDetailPage, RiderApplicationsPage, RiderInsuranceClaimsPage, RiderWalletProvisioningPage } from '../pages/RiderPages.js';
+import { RiderApplicationDetailPage, RiderApplicationsPage, RiderInsuranceClaimsPage, RiderOverviewPage, RiderWalletProvisioningPage } from '../pages/RiderPages.js';
 import { RiderOnboardingDocumentsPage } from '../pages/RiderOnboardingDocumentsPage.js';
 import { PaymentAccountDetailPage, PaymentAccountsPage } from '../pages/PaymentAccountsPage.js';
-import { CustomerDetailPage, CustomerDirectoryPage } from '../pages/CustomerPages.js';
+import { CustomerDetailPage, CustomerDirectoryPage, CustomerOverviewPage } from '../pages/CustomerPages.js';
 
 function ProtectedRoutes() {
   const auth = useAuth();
@@ -149,7 +149,7 @@ export function App() {
             }
           />
           <Route path="profile" element={<ProfilePage />} />
-          <Route path="p/rider/overview" element={<Navigate to="/p/rider/wallet-provisioning" replace />} />
+          <Route path="p/rider/overview" element={<PermissionRoute permission="rider.applications.read"><RiderOverviewPage /></PermissionRoute>} />
           <Route path="p/rider/wallet-provisioning" element={<PermissionRoute permission="rider.provisioning.read"><RiderWalletProvisioningPage /></PermissionRoute>} />
           <Route path="p/rider/insurance-claims" element={<PermissionRoute permission="rider.insurance.read"><RiderInsuranceClaimsPage /></PermissionRoute>} />
           <Route path="p/rider/applications" element={<PermissionRoute permission="rider.applications.read"><RiderApplicationsPage /></PermissionRoute>} />
@@ -301,7 +301,7 @@ export function App() {
           />
           <Route path="p/pepsa-payment/accounts" element={<PermissionRoute permission="payment.accounts.read"><PaymentAccountsPage /></PermissionRoute>} />
           <Route path="p/pepsa-payment/accounts/:userId" element={<PermissionRoute permission="payment.accounts.read"><PaymentAccountDetailPage /></PermissionRoute>} />
-          <Route path="p/customer/overview" element={<Navigate to="/p/customer/customers" replace />} />
+          <Route path="p/customer/overview" element={<PermissionRoute permission="customer.customers.read"><CustomerOverviewPage /></PermissionRoute>} />
           <Route path="p/customer/customers" element={<PermissionRoute permission="customer.customers.read"><CustomerDirectoryPage /></PermissionRoute>} />
           <Route path="p/customer/customers/:userId" element={<PermissionRoute permission="customer.customers.read"><CustomerDetailPage /></PermissionRoute>} />
           <Route path="p/pepsa-payment/transactions" element={<PermissionRoute permission="payment.transactions.read"><PaymentTransactionsPage /></PermissionRoute>} />

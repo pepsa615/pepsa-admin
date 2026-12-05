@@ -18,6 +18,7 @@ import { api } from '../core/api.js';
 import { criticalRequestMessage, executeCriticalOperation } from '../core/criticalOperation.js';
 import { formatDate } from '../core/format.js';
 import { useAsync } from '../core/useAsync.js';
+import { AnalyticsCard, BarChart, DonutChart } from '../components/Analytics.js';
 
 const PLATFORM = 'pepsa-order';
 
@@ -124,6 +125,12 @@ export function OrderOverviewPage() {
   const error = health.error || pool.error || tasks.error || metrics.error;
   const poolCount = asRecords(pool.data).length;
   const taskCount = asRecords(tasks.data).length;
+  const taskRows = asRecords(tasks.data);
+  const taskStatuses = taskRows.reduce<Record<string, number>>((counts, row) => {
+    const status = String(row.status ?? row.state ?? 'UNKNOWN').replaceAll('_', ' ');
+    counts[status] = (counts[status] ?? 0) + 1;
+    return counts;
+  }, {});
   return (
     <Page
       eyebrow="Pepsa Order"
@@ -143,7 +150,7 @@ export function OrderOverviewPage() {
           }}
         />
       ) : (
-        <div className="metric-grid">
+        <><div className="metric-grid">
           <article className="metric">
             <span>Fleet health</span>
             <strong>{scalar(health.data?.status ?? health.data?.state ?? 'ok')}</strong>
@@ -165,6 +172,14 @@ export function OrderOverviewPage() {
             <small>Prometheus scrape</small>
           </article>
         </div>
+        <div className="analytics-grid">
+          <AnalyticsCard title="Dispatch workload" description="Current task distribution">
+            <BarChart data={Object.entries(taskStatuses).map(([label, value]) => ({ label, value }))} />
+          </AnalyticsCard>
+          <AnalyticsCard title="Operational queue" description="Live rows by workload">
+            <DonutChart centerLabel="visible" centerValue={poolCount + taskCount} data={[{ label: 'Processing pool', value: poolCount }, { label: 'Dispatch tasks', value: taskCount, color: '#355e4a' }]} />
+          </AnalyticsCard>
+        </div></>
       )}
     </Page>
   );
@@ -810,6 +825,9 @@ export function OrderFleetPage() {
   const [error, setError] = useState('');
   const [refreshOpen, setRefreshOpen] = useState(false);
   const riderRows = asRecords(riders.data);
+  const availableCount = riderRows.filter((rider) => rider.riderAvailable === true && rider.vendorAvailable !== false).length;
+  const freshCount = riderRows.filter((rider) => rider.fresh === true).length;
+  const activeLoad = riderRows.reduce((sum, rider) => sum + Number(rider.activeLoad ?? 0), 0);
   return (
     <Page
       eyebrow="Pepsa Order"
@@ -834,6 +852,9 @@ export function OrderFleetPage() {
             <strong>{scalar(health.data?.status ?? health.data?.state ?? 'unknown')}</strong>
             <small>Fleet probe</small>
           </article>
+          <article className="metric"><span>Synced riders</span><strong>{riderRows.length}</strong><small>Current fleet snapshot</small></article>
+          <article className="metric"><span>Available</span><strong>{availableCount}</strong><small>Rider and vendor enabled</small></article>
+          <article className="metric"><span>Fresh locations</span><strong>{freshCount}</strong><small>{activeLoad} active load</small></article>
         </div>
       )}
       <h2 className="section-title">Riders</h2>
@@ -852,26 +873,30 @@ export function OrderFleetPage() {
             <thead>
               <tr>
                 <th>ID</th>
-                <th>Name / external</th>
-                <th>Status</th>
-                <th>Updated</th>
+                <th>Vendor</th>
+                <th>Mobility</th>
+                <th>Availability</th>
+                <th>Location</th>
+                <th>Load</th>
               </tr>
             </thead>
             <tbody>
               {riderRows.map((rider, index) => (
-                <tr key={String(rider.id ?? rider.externalId ?? index)}>
+                <tr key={String(rider.riderId ?? rider.id ?? index)}>
                   <td>
-                    <code>{scalar(rider.id ?? rider.externalId)}</code>
+                    <code>{scalar(rider.riderId ?? rider.id)}</code>
                   </td>
-                  <td>{scalar(rider.name ?? rider.displayName ?? rider.externalId)}</td>
+                  <td>{scalar(rider.vendorName ?? rider.vendorId)}</td>
+                  <td>{scalar(rider.mobilityType)}</td>
                   <td>
-                    <StatusBadge value={String(rider.status ?? rider.state ?? 'UNKNOWN')} />
+                    <StatusBadge value={rider.riderAvailable === true && rider.vendorAvailable !== false ? 'AVAILABLE' : 'UNAVAILABLE'} />
                   </td>
                   <td>
-                    {rider.updatedAt || rider.syncedAt
-                      ? formatDate(String(rider.updatedAt ?? rider.syncedAt))
+                    {rider.locationObservedAt
+                      ? <>{formatDate(String(rider.locationObservedAt))}<br/><small>{rider.fresh === true ? 'Fresh' : 'Stale'}</small></>
                       : '—'}
                   </td>
+                  <td>{scalar(rider.activeLoad ?? 0)} / {scalar(rider.capacityOverride ?? 'default')}</td>
                 </tr>
               ))}
             </tbody>

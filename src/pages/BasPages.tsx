@@ -5,6 +5,7 @@ import { StepUpDialog } from '../components/StepUpDialog.js';
 import { Page } from '../components/Page.js';
 import { EmptyState, ErrorState, LoadingState, StatusBadge } from '../components/States.js';
 import { api, type BasOverview } from '../core/api.js';
+import { AnalyticsCard, BarChart, DonutChart } from '../components/Analytics.js';
 import { formatDate, formatMoney } from '../core/format.js';
 import { useAsync } from '../core/useAsync.js';
 
@@ -228,7 +229,7 @@ export function BasOverviewPage() {
       ) : result.error || !result.data ? (
         <ErrorState error={result.error ?? new Error('No data')} retry={result.reload} />
       ) : (
-        <div className="metric-grid">
+        <><div className="metric-grid">
           <article className="metric">
             <span>Total businesses</span>
             <strong>{result.data.businesses.total}</strong>
@@ -250,6 +251,14 @@ export function BasOverviewPage() {
             <small>{formatMoney(result.data.finance.reservedBalance)} reserved</small>
           </article>
         </div>
+        <div className="analytics-grid">
+          <AnalyticsCard title="Business review pipeline" description="Current application posture">
+            <DonutChart centerLabel="businesses" centerValue={result.data.businesses.total} data={[{ label: 'Pending review', value: result.data.businesses.pendingReview }, { label: 'Other states', value: Math.max(0, result.data.businesses.total - result.data.businesses.pendingReview), color: '#355e4a' }]} />
+          </AnalyticsCard>
+          <AnalyticsCard title="Order activity" description="Live operational distribution">
+            <BarChart data={[{ label: 'Active', value: result.data.orders.active }, { label: 'Exceptions', value: result.data.orders.exceptions, color: '#9d0208' }, { label: 'Other', value: Math.max(0, result.data.orders.total - result.data.orders.active - result.data.orders.exceptions), color: '#69736d' }]} />
+          </AnalyticsCard>
+        </div></>
       )}
     </Page>
   );

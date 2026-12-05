@@ -8,6 +8,7 @@ import { api } from '../core/api.js';
 import { criticalRequestMessage, executeCriticalOperation } from '../core/criticalOperation.js';
 import { formatDate, formatMoney, titleCase } from '../core/format.js';
 import { useAsync } from '../core/useAsync.js';
+import { AnalyticsCard, BarChart, DonutChart } from '../components/Analytics.js';
 
 const PLATFORM = 'vendor';
 
@@ -458,6 +459,14 @@ export function VendorOverviewPage() {
           value={money(value.finance.outstandingFeeMinor, value.currency)}
           note="Vendor receivables"
         />
+      </div>
+      <div className="analytics-grid">
+        <AnalyticsCard title="Vendor lifecycle" description="All vendor states">
+          <DonutChart centerLabel="vendors" centerValue={total(value.vendors)} data={value.vendors.map((row) => ({ label: row.status.replaceAll('_', ' '), value: row.count }))} />
+        </AnalyticsCard>
+        <AnalyticsCard title="Delivery activity" description="Current operational volume">
+          <BarChart data={[{ label: 'Orders', value: total(value.orders) }, { label: 'Dispatches', value: total(value.dispatches), color: '#355e4a' }, { label: 'Manifests', value: total(value.manifests), color: '#d59b31' }]} />
+        </AnalyticsCard>
       </div>
       <div className="content-grid two-column">
         <StatusTable title="Vendor lifecycle" rows={value.vendors} />

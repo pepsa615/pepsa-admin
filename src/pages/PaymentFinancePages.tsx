@@ -4,6 +4,7 @@ import { asRecords, scalar, type JsonRecord } from '../components/OpsUi.js';
 import { api } from '../core/api.js';
 import { useAsync } from '../core/useAsync.js';
 import { useLocation } from 'react-router-dom';
+import { AnalyticsCard, BarChart, DonutChart } from '../components/Analytics.js';
 
 const PLATFORM = 'pepsa-payment';
 
@@ -15,16 +16,24 @@ function value(row: JsonRecord, keys: string[]) {
 export function PaymentFinanceOverviewPage() {
   const result = useAsync(() => api.operation<JsonRecord>(PLATFORM, 'finance-overview'), []);
   const metrics = result.data ?? {};
+  const numeric = (key: string) => Number(metrics[key] ?? 0) || 0;
   return <Page eyebrow="Pepsa Payment · Finance" title="Finance control plane" description="Authoritative exposure, statutory liability, settlement and reconciliation posture.">
     {result.loading ? <LoadingState /> : result.error ? <ErrorState error={result.error} retry={() => void result.reload()} /> :
-      <div className="metric-grid">
+      <><div className="metric-grid">
         {[
           ['Principal value', 'principal_value'], ['Transactions', 'transaction_count'],
           ['Transfer fees', 'transfer_fees'], ['EMTL payable', 'levy_payable'],
           ['Pending exposure', 'pending_exposure'], ['Open breaks', 'open_reconciliation_cases'],
           ['Settlement pending', 'settlement_pending'], ['Settlement available', 'settlement_available'],
         ].map(([label, key]) => <article className="metric" key={key}><span>{label}</span><strong>{key.includes('count') || key.includes('cases') ? scalar(metrics[key]) : `₦${scalar(metrics[key])}`}</strong><small>As at {scalar(metrics.generated_at)}</small></article>)}
-      </div>}
+      </div><div className="analytics-grid">
+        <AnalyticsCard title="Financial exposure" description="Authoritative amounts in naira">
+          <BarChart valueLabel={(amount) => `₦${amount.toLocaleString()}`} data={[{ label: 'Principal', value: numeric('principal_value') }, { label: 'Pending', value: numeric('pending_exposure'), color: '#d59b31' }, { label: 'Settlement pending', value: numeric('settlement_pending') }, { label: 'Available', value: numeric('settlement_available'), color: '#355e4a' }]} />
+        </AnalyticsCard>
+        <AnalyticsCard title="Control posture" description="Transactions and reconciliation">
+          <DonutChart centerLabel="transactions" centerValue={numeric('transaction_count')} data={[{ label: 'Transactions', value: numeric('transaction_count'), color: '#355e4a' }, { label: 'Open breaks', value: numeric('open_reconciliation_cases') }]} />
+        </AnalyticsCard>
+      </div></>}
   </Page>;
 }
 

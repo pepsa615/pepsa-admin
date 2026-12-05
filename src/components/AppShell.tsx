@@ -95,12 +95,14 @@ const vendorNavigation = [
   ['/p/vendor/audit', 'Vendor audit', 'vendor.audit.read', 'overview-read'],
 ] as const;
 const riderNavigation = [
+  ['/p/rider/overview', 'Rider overview', 'rider.applications.read', 'applications-list'],
   ['/p/rider/applications', 'Applications', 'rider.applications.read', 'applications-list'],
   ['/p/rider/wallet-provisioning', 'Wallet provisioning', 'rider.provisioning.read', 'wallet-provisioning-list'],
   ['/p/rider/insurance-claims', 'Insurance claims', 'rider.insurance.read', 'insurance-claims-list'],
   ['/p/rider/onboarding-documents', 'Onboarding documents', 'rider.onboarding.read', 'onboarding-documents-list'],
 ] as const;
 const customerNavigation = [
+  ['/p/customer/overview', 'Customer overview', 'customer.customers.read', 'customers-list'],
   ['/p/customer/customers', 'Customers', 'customer.customers.read', 'customers-list'],
 ] as const;
 

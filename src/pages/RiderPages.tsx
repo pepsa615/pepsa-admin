@@ -8,8 +8,49 @@ import { api } from '../core/api.js';
 import { criticalRequestMessage, executeCriticalOperation } from '../core/criticalOperation.js';
 import { useAsync } from '../core/useAsync.js';
 import { Link, useParams } from 'react-router-dom';
+import { AnalyticsCard, BarChart, DonutChart } from '../components/Analytics.js';
 
 const PLATFORM = 'rider';
+
+export function RiderOverviewPage() {
+  const auth = useAuth();
+  const applications = useAsync(
+    () => auth.can('rider.applications.read') ? api.operation<unknown>(PLATFORM, 'applications-list') : Promise.resolve([]),
+    [auth.session?.user.id],
+  );
+  const provisioning = useAsync(
+    () => auth.can('rider.provisioning.read') ? api.operation<unknown>(PLATFORM, 'wallet-provisioning-list') : Promise.resolve([]),
+    [auth.session?.user.id],
+  );
+  const applicationRows = asRecords(applications.data);
+  const provisioningRows = asRecords(provisioning.data);
+  const applicationCounts = applicationRows.reduce<Record<string, number>>((counts, row) => {
+    const status = pickString(row, 'status') ?? 'UNKNOWN';
+    counts[status] = (counts[status] ?? 0) + 1;
+    return counts;
+  }, {});
+  const failedJobs = provisioningRows.filter((row) => String(row.status).toUpperCase().includes('FAIL')).length;
+  const pendingJobs = provisioningRows.filter((row) => String(row.status).toUpperCase().includes('PENDING')).length;
+  const error = applications.error || provisioning.error;
+  return <Page eyebrow="Rider" title="Rider operations overview" description="Application intake and wallet provisioning posture for the dispatch network.">
+    {applications.loading || provisioning.loading ? <LoadingState /> : error ? <ErrorState error={error} retry={() => { void applications.reload(); void provisioning.reload(); }} /> : <>
+      <div className="metric-grid">
+        <article className="metric"><span>Applications</span><strong>{applicationRows.length}</strong><small>Visible intake records</small></article>
+        <article className="metric"><span>Provisioning jobs</span><strong>{provisioningRows.length}</strong><small>Wallet workflow records</small></article>
+        <article className="metric"><span>Pending jobs</span><strong>{pendingJobs}</strong><small>Awaiting completion</small></article>
+        <article className="metric"><span>Failed jobs</span><strong>{failedJobs}</strong><small>Require operator attention</small></article>
+      </div>
+      <div className="analytics-grid">
+        <AnalyticsCard title="Application pipeline" description="Current intake states">
+          <DonutChart centerLabel="applications" centerValue={applicationRows.length} data={Object.entries(applicationCounts).map(([label, value]) => ({ label: label.replaceAll('_', ' '), value }))} />
+        </AnalyticsCard>
+        <AnalyticsCard title="Provisioning workload" description="Wallet job posture">
+          <BarChart data={[{ label: 'Total jobs', value: provisioningRows.length }, { label: 'Pending', value: pendingJobs, color: '#d59b31' }, { label: 'Failed', value: failedJobs }]} />
+        </AnalyticsCard>
+      </div>
+    </>}
+  </Page>;
+}
 
 function Controls({ onStepUp }: { onStepUp: () => void }) {
   return <button className="button secondary" onClick={onStepUp}>Verify MFA</button>;

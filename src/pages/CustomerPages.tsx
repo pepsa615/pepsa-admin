@@ -6,6 +6,7 @@ import { EmptyState, ErrorState, LoadingState, StatusBadge } from '../components
 import { api } from '../core/api.js';
 import { criticalRequestMessage, executeCriticalOperation } from '../core/criticalOperation.js';
 import { useAsync } from '../core/useAsync.js';
+import { AnalyticsCard, BarChart, DonutChart } from '../components/Analytics.js';
 
 const PLATFORM = 'customer';
 type CustomerSummary = {
@@ -81,6 +82,42 @@ const initials = (name?: string) =>
     .slice(0, 2)
     .map((part) => part[0]?.toUpperCase())
     .join('');
+
+export function CustomerOverviewPage() {
+  const list = useAsync(
+    () => api.operation<{ items: CustomerSummary[] }>(PLATFORM, 'customers-list'),
+    [],
+  );
+  const customers = list.data?.items ?? [];
+  const active = customers.filter((customer) => customer.isActive).length;
+  const approved = customers.filter((customer) => customer.kycStatus === 'APPROVED').length;
+  const pending = customers.filter((customer) => customer.kycStatus === 'PENDING').length;
+  const orders = customers.reduce((sum, customer) => sum + customer.orderCount, 0);
+  const kycCounts = customers.reduce<Record<string, number>>((counts, customer) => {
+    counts[customer.kycStatus] = (counts[customer.kycStatus] ?? 0) + 1;
+    return counts;
+  }, {});
+  return (
+    <Page eyebrow="Customer" title="Customer overview" description="Account, KYC, and delivery activity across the customer platform.">
+      {list.loading ? <LoadingState /> : list.error ? <ErrorState error={list.error} retry={list.reload} /> : <>
+        <div className="metric-grid">
+          <article className="metric"><span>Customers</span><strong>{customers.length}</strong><small>Visible production accounts</small></article>
+          <article className="metric"><span>Active accounts</span><strong>{active}</strong><small>{customers.length - active} deactivated</small></article>
+          <article className="metric"><span>KYC approved</span><strong>{approved}</strong><small>{pending} pending</small></article>
+          <article className="metric"><span>Orders</span><strong>{orders}</strong><small>Across visible customers</small></article>
+        </div>
+        <div className="analytics-grid">
+          <AnalyticsCard title="KYC distribution" description="Customer verification posture">
+            <DonutChart centerLabel="customers" centerValue={customers.length} data={Object.entries(kycCounts).map(([label, value]) => ({ label: label.replaceAll('_', ' '), value }))} />
+          </AnalyticsCard>
+          <AnalyticsCard title="Account activity" description="Access and delivery volume">
+            <BarChart data={[{ label: 'Active accounts', value: active, color: '#355e4a' }, { label: 'Inactive accounts', value: customers.length - active }, { label: 'Orders', value: orders, color: '#d59b31' }]} />
+          </AnalyticsCard>
+        </div>
+      </>}
+    </Page>
+  );
+}
 
 export function CustomerDirectoryPage() {
   const [search, setSearch] = useState('');
