@@ -154,7 +154,7 @@ export function OrderOverviewPage() {
           <article className="metric">
             <span>Fleet health</span>
             <strong>{scalar(health.data?.status ?? health.data?.state ?? 'ok')}</strong>
-            <small>healthy</small>
+            <small>Live fleet probe</small>
           </article>
           <article className="metric">
             <span>Processing pool</span>
