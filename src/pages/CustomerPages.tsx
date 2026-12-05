@@ -8,36 +8,555 @@ import { criticalRequestMessage, executeCriticalOperation } from '../core/critic
 import { useAsync } from '../core/useAsync.js';
 
 const PLATFORM = 'customer';
-type CustomerSummary = { id: string; fullName: string; email: string; phone: string; isActive: boolean; kycStatus: string; onboardingStatus: string; orderCount: number; walletStatus?: string; createdAt: string };
-type CustomerDetail = CustomerSummary & { dob: string; gender: string; emailVerified: boolean; phoneVerified: boolean; deactivatedAt?: string; lastLoginAt?: string; walletAccountNumber?: string; walletAccountName?: string; walletBankName?: string; walletCurrency?: string; customerWallet?: { currency: string; availableBalanceMinor: string; ledgerBalanceMinor: string }; refreshTokens: Array<{ id: string; deviceName?: string; platform?: string; ip?: string; revoked: boolean; lastUsedAt: string; expiresAt: string }>; orders: Array<{ id: string; clientReferenceId: string; deliveryType: string; orderStatus: string; paymentStatus: string; pickupAddress: string; deliveryAddress: string; amount: string; currency: string; createdAt: string }>; walletOperations: Array<{ id: string; type: string; status: string; amountMinor: string; currency: string; reference: string; createdAt: string }>; adminAuditEvents: Array<{ id: string; action: string; reason?: string; createdAt: string }> };
+type CustomerSummary = {
+  id: string;
+  fullName: string;
+  email: string;
+  phone: string;
+  isActive: boolean;
+  kycStatus: string;
+  onboardingStatus: string;
+  orderCount: number;
+  walletStatus?: string;
+  createdAt: string;
+};
+type CustomerDetail = CustomerSummary & {
+  dob: string;
+  gender: string;
+  emailVerified: boolean;
+  phoneVerified: boolean;
+  deactivatedAt?: string;
+  lastLoginAt?: string;
+  walletAccountNumber?: string;
+  walletAccountName?: string;
+  walletBankName?: string;
+  walletCurrency?: string;
+  customerWallet?: { currency: string; availableBalanceMinor: string; ledgerBalanceMinor: string };
+  refreshTokens: Array<{
+    id: string;
+    deviceName?: string;
+    platform?: string;
+    ip?: string;
+    revoked: boolean;
+    lastUsedAt: string;
+    expiresAt: string;
+  }>;
+  orders: Array<{
+    id: string;
+    clientReferenceId: string;
+    deliveryType: string;
+    orderStatus: string;
+    paymentStatus: string;
+    pickupAddress: string;
+    deliveryAddress: string;
+    amount: string;
+    currency: string;
+    createdAt: string;
+  }>;
+  walletOperations: Array<{
+    id: string;
+    type: string;
+    status: string;
+    amountMinor: string;
+    currency: string;
+    reference: string;
+    createdAt: string;
+  }>;
+  adminAuditEvents: Array<{ id: string; action: string; reason?: string; createdAt: string }>;
+};
 
-const money = (minor?: string, currency = 'NGN') => `${currency} ${(Number(minor ?? 0) / 100).toLocaleString(undefined, { minimumFractionDigits: 2 })}`;
+const money = (minor?: string, currency = 'NGN') =>
+  `${currency} ${(Number(minor ?? 0) / 100).toLocaleString(undefined, { minimumFractionDigits: 2 })}`;
+const humanize = (value?: string) => value?.replaceAll('_', ' ').toLowerCase() ?? '—';
+const date = (value?: string, withTime = false) => {
+  if (!value) return '—';
+  const parsed = new Date(value);
+  if (Number.isNaN(parsed.getTime())) return '—';
+  return withTime ? parsed.toLocaleString() : parsed.toLocaleDateString();
+};
+const initials = (name?: string) =>
+  (name ?? 'Customer')
+    .split(/\s+/)
+    .filter(Boolean)
+    .slice(0, 2)
+    .map((part) => part[0]?.toUpperCase())
+    .join('');
 
 export function CustomerDirectoryPage() {
   const [search, setSearch] = useState('');
-  const list = useAsync(() => api.operation<{ items: CustomerSummary[] }>(PLATFORM, 'customers-list', search ? `?search=${encodeURIComponent(search)}` : ''), [search]);
-  return <Page eyebrow="Customer operations" title="Customers" description="Search by customer name, email, or phone. Internal references are kept secondary.">
-    <div className="filter-bar"><label>Search customers<input value={search} onChange={(event) => setSearch(event.target.value)} placeholder="Name, email, or phone"/></label></div>
-    {list.loading ? <LoadingState/> : list.error ? <ErrorState error={list.error} retry={list.reload}/> : !list.data?.items.length ? <EmptyState title="No customers found" description="Try another name, phone number, or email address."/> : <div className="table-panel"><table><thead><tr><th>Customer</th><th>Phone</th><th>KYC</th><th>Orders</th><th>Account</th><th>Joined</th><th/></tr></thead><tbody>{list.data.items.map((customer) => <tr key={customer.id}><td><strong>{customer.fullName}</strong><br/><small>{customer.email}</small></td><td>{customer.phone}</td><td><StatusBadge value={customer.kycStatus}/></td><td>{customer.orderCount}</td><td><StatusBadge value={customer.isActive ? 'active' : 'deactivated'}/></td><td>{new Date(customer.createdAt).toLocaleDateString()}</td><td><Link className="text-link" to={`/p/customer/customers/${customer.id}`}>View customer</Link></td></tr>)}</tbody></table></div>}
-  </Page>;
+  const list = useAsync(
+    () =>
+      api.operation<{ items: CustomerSummary[] }>(
+        PLATFORM,
+        'customers-list',
+        search ? `?search=${encodeURIComponent(search)}` : '',
+      ),
+    [search],
+  );
+  return (
+    <Page
+      eyebrow="Customer operations"
+      title="Customers"
+      description="Search by customer name, email, or phone. Internal references are kept secondary."
+    >
+      <div className="filter-bar">
+        <label>
+          Search customers
+          <input
+            value={search}
+            onChange={(event) => setSearch(event.target.value)}
+            placeholder="Name, email, or phone"
+          />
+        </label>
+      </div>
+      {list.loading ? (
+        <LoadingState />
+      ) : list.error ? (
+        <ErrorState error={list.error} retry={list.reload} />
+      ) : !list.data?.items.length ? (
+        <EmptyState
+          title="No customers found"
+          description="Try another name, phone number, or email address."
+        />
+      ) : (
+        <div className="table-panel">
+          <table>
+            <thead>
+              <tr>
+                <th>Customer</th>
+                <th>Phone</th>
+                <th>KYC</th>
+                <th>Orders</th>
+                <th>Account</th>
+                <th>Joined</th>
+                <th />
+              </tr>
+            </thead>
+            <tbody>
+              {list.data.items.map((customer) => (
+                <tr key={customer.id}>
+                  <td>
+                    <strong>{customer.fullName}</strong>
+                    <br />
+                    <small>{customer.email}</small>
+                  </td>
+                  <td>{customer.phone}</td>
+                  <td>
+                    <StatusBadge value={customer.kycStatus} />
+                  </td>
+                  <td>{customer.orderCount}</td>
+                  <td>
+                    <StatusBadge value={customer.isActive ? 'active' : 'deactivated'} />
+                  </td>
+                  <td>{new Date(customer.createdAt).toLocaleDateString()}</td>
+                  <td>
+                    <Link className="text-link" to={`/p/customer/customers/${customer.id}`}>
+                      View customer
+                    </Link>
+                  </td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+      )}
+    </Page>
+  );
 }
 
 export function CustomerDetailPage() {
   const auth = useAuth();
   const { userId = '' } = useParams();
-  const detail = useAsync(() => api.operation<CustomerDetail>(PLATFORM, 'customer-detail', `?userId=${encodeURIComponent(userId)}`), [userId]);
+  const detail = useAsync(
+    () =>
+      api.operation<CustomerDetail>(
+        PLATFORM,
+        'customer-detail',
+        `?userId=${encodeURIComponent(userId)}`,
+      ),
+    [userId],
+  );
   const [message, setMessage] = useState('');
   const changeStatus = async () => {
     if (!detail.data) return;
-    const reason = window.prompt(`Reason for ${detail.data.isActive ? 'deactivating' : 'reactivating'} this customer`);
+    const reason = window.prompt(
+      `Reason for ${detail.data.isActive ? 'deactivating' : 'reactivating'} this customer`,
+    );
     if (!reason || reason.trim().length < 5) return;
-    const outcome = await executeCriticalOperation({ platformKey: PLATFORM, operation: 'customer-status', reason, payload: { userId, active: !detail.data.isActive }, requesterId: auth.session?.user.id });
-    setMessage(outcome.status === 'requested' ? criticalRequestMessage('customer-status') : 'Customer status updated.');
+    const outcome = await executeCriticalOperation({
+      platformKey: PLATFORM,
+      operation: 'customer-status',
+      reason,
+      payload: { userId, active: !detail.data.isActive },
+      requesterId: auth.session?.user.id,
+    });
+    setMessage(
+      outcome.status === 'requested'
+        ? criticalRequestMessage('customer-status')
+        : 'Customer status updated.',
+    );
     if (outcome.status === 'executed') await detail.reload();
   };
   const customer = detail.data;
-  return <Page eyebrow="Customer profile" title={customer?.fullName ?? 'Customer details'} description="Identity, sessions, orders, wallet activity, and administrative history in one readable view.">
-    {message ? <p className="banner success">{message}</p> : null}
-    {detail.loading ? <LoadingState/> : detail.error ? <ErrorState error={detail.error} retry={detail.reload}/> : customer ? <><div className="metric-grid"><article className="metric"><span>Account</span><strong>{customer.isActive ? 'Active' : 'Deactivated'}</strong><small>{customer.email}</small></article><article className="metric"><span>Wallet balance</span><strong>{money(customer.customerWallet?.availableBalanceMinor, customer.customerWallet?.currency)}</strong><small>{customer.walletBankName ?? 'No bank account'}</small></article><article className="metric"><span>KYC</span><strong>{customer.kycStatus.replaceAll('_', ' ')}</strong><small>Email {customer.emailVerified ? 'verified' : 'unverified'} · Phone {customer.phoneVerified ? 'verified' : 'unverified'}</small></article></div><div className="detail-grid"><article className="panel"><h2>Profile</h2><dl><dt>Phone</dt><dd>{customer.phone}</dd><dt>Date of birth</dt><dd>{new Date(customer.dob).toLocaleDateString()}</dd><dt>Gender</dt><dd>{customer.gender}</dd><dt>Last login</dt><dd>{customer.lastLoginAt ? new Date(customer.lastLoginAt).toLocaleString() : 'Never'}</dd><dt>Customer reference</dt><dd><small>{customer.id}</small></dd></dl><button className="button secondary" disabled={!auth.can('customer.customers.manage')} onClick={() => void changeStatus()}>{customer.isActive ? 'Deactivate customer' : 'Reactivate customer'}</button></article><article className="panel"><h2>Pay account</h2><dl><dt>Account name</dt><dd>{customer.walletAccountName ?? 'Not provisioned'}</dd><dt>Account number</dt><dd>{customer.walletAccountNumber ?? '—'}</dd><dt>Bank</dt><dd>{customer.walletBankName ?? '—'}</dd><dt>Ledger balance</dt><dd>{money(customer.customerWallet?.ledgerBalanceMinor, customer.customerWallet?.currency)}</dd></dl></article></div><section className="table-panel"><h2>Recent orders</h2>{!customer.orders.length ? <EmptyState title="No orders" description="This customer has not created an order."/> : <table><thead><tr><th>Reference</th><th>Route</th><th>Type</th><th>Total</th><th>Status</th></tr></thead><tbody>{customer.orders.map((order) => <tr key={order.id}><td>{order.clientReferenceId}</td><td>{order.pickupAddress}<br/><small>to {order.deliveryAddress}</small></td><td>{order.deliveryType.replaceAll('_', ' ')}</td><td>{order.currency} {Number(order.amount).toLocaleString()}</td><td><StatusBadge value={order.orderStatus}/></td></tr>)}</tbody></table>}</section><section className="table-panel"><h2>Active sessions</h2><table><thead><tr><th>Device</th><th>IP</th><th>Last used</th><th>Status</th></tr></thead><tbody>{customer.refreshTokens.map((session) => <tr key={session.id}><td>{session.deviceName ?? session.platform ?? 'Unknown device'}</td><td>{session.ip ?? '—'}</td><td>{new Date(session.lastUsedAt).toLocaleString()}</td><td><StatusBadge value={session.revoked ? 'revoked' : 'active'}/></td></tr>)}</tbody></table></section></> : null}
-  </Page>;
+  const completedOrders =
+    customer?.orders.filter((order) => order.orderStatus.toLowerCase() === 'completed').length ?? 0;
+  const activeSessions = customer?.refreshTokens.filter((session) => !session.revoked).length ?? 0;
+  return (
+    <Page
+      eyebrow="Customer operations"
+      title="Customer details"
+      description="Review identity, account health, deliveries, payments, sessions, and administrative activity."
+    >
+      {message ? <p className="banner success">{message}</p> : null}
+      {detail.loading ? (
+        <LoadingState />
+      ) : detail.error ? (
+        <ErrorState error={detail.error} retry={detail.reload} />
+      ) : customer ? (
+        <div className="customer-profile">
+          <section className="customer-profile-hero">
+            <div className="customer-profile-avatar" aria-hidden="true">
+              {initials(customer.fullName)}
+            </div>
+            <div className="customer-profile-identity">
+              <div className="customer-profile-title">
+                <h2>{customer.fullName}</h2>
+                <StatusBadge value={customer.isActive ? 'active' : 'deactivated'} />
+              </div>
+              <p>
+                {customer.email}
+                <span aria-hidden="true">·</span>
+                {customer.phone}
+              </p>
+              <div className="customer-profile-meta">
+                <span>Customer since {date(customer.createdAt)}</span>
+                <span>
+                  Last login {customer.lastLoginAt ? date(customer.lastLoginAt, true) : 'never'}
+                </span>
+              </div>
+            </div>
+            <div className="customer-profile-actions">
+              <Link className="button secondary" to="/p/customer/customers">
+                Back to customers
+              </Link>
+              <button
+                className={customer.isActive ? 'button danger' : 'button primary'}
+                disabled={!auth.can('customer.customers.manage')}
+                onClick={() => void changeStatus()}
+              >
+                {customer.isActive ? 'Deactivate customer' : 'Reactivate customer'}
+              </button>
+            </div>
+          </section>
+
+          <div className="customer-stat-grid">
+            <article className="customer-stat">
+              <span>Available balance</span>
+              <strong>
+                {money(
+                  customer.customerWallet?.availableBalanceMinor,
+                  customer.customerWallet?.currency,
+                )}
+              </strong>
+              <small>{customer.walletBankName ?? 'Wallet account not provisioned'}</small>
+            </article>
+            <article className="customer-stat">
+              <span>Total orders</span>
+              <strong>{customer.orderCount}</strong>
+              <small>{completedOrders} completed in recent history</small>
+            </article>
+            <article className="customer-stat">
+              <span>Wallet activity</span>
+              <strong>{customer.walletOperations.length}</strong>
+              <small>Recent recorded operations</small>
+            </article>
+            <article className="customer-stat">
+              <span>Active sessions</span>
+              <strong>{activeSessions}</strong>
+              <small>{customer.refreshTokens.length} session records</small>
+            </article>
+          </div>
+
+          <div className="customer-profile-grid">
+            <div className="customer-profile-main">
+              <section className="customer-card">
+                <header className="customer-card-heading">
+                  <div>
+                    <p className="eyebrow">Deliveries</p>
+                    <h2>Recent orders</h2>
+                  </div>
+                  <span>{customer.orders.length} shown</span>
+                </header>
+                {!customer.orders.length ? (
+                  <EmptyState
+                    title="No orders"
+                    description="This customer has not created an order."
+                  />
+                ) : (
+                  <div className="customer-table-scroll">
+                    <table>
+                      <thead>
+                        <tr>
+                          <th>Order</th>
+                          <th>Route</th>
+                          <th>Delivery</th>
+                          <th>Amount</th>
+                          <th>Status</th>
+                          <th>Created</th>
+                        </tr>
+                      </thead>
+                      <tbody>
+                        {customer.orders.map((order) => (
+                          <tr key={order.id}>
+                            <td>
+                              <strong>{order.clientReferenceId}</strong>
+                              <small>{order.id}</small>
+                            </td>
+                            <td>
+                              <span className="customer-route">
+                                <b>{order.pickupAddress}</b>
+                                <i aria-hidden="true" />
+                                <b>{order.deliveryAddress}</b>
+                              </span>
+                            </td>
+                            <td>{humanize(order.deliveryType)}</td>
+                            <td>
+                              <strong>
+                                {order.currency} {Number(order.amount).toLocaleString()}
+                              </strong>
+                              <small>{humanize(order.paymentStatus)}</small>
+                            </td>
+                            <td>
+                              <StatusBadge value={order.orderStatus} />
+                            </td>
+                            <td>{date(order.createdAt)}</td>
+                          </tr>
+                        ))}
+                      </tbody>
+                    </table>
+                  </div>
+                )}
+              </section>
+
+              <section className="customer-card">
+                <header className="customer-card-heading">
+                  <div>
+                    <p className="eyebrow">Pepsa Pay</p>
+                    <h2>Wallet activity</h2>
+                  </div>
+                  <span>{customer.walletOperations.length} shown</span>
+                </header>
+                {!customer.walletOperations.length ? (
+                  <EmptyState
+                    title="No wallet activity"
+                    description="No recent wallet operation is recorded for this customer."
+                  />
+                ) : (
+                  <div className="customer-table-scroll">
+                    <table>
+                      <thead>
+                        <tr>
+                          <th>Transaction</th>
+                          <th>Type</th>
+                          <th>Amount</th>
+                          <th>Status</th>
+                          <th>Date</th>
+                        </tr>
+                      </thead>
+                      <tbody>
+                        {customer.walletOperations.map((operation) => (
+                          <tr key={operation.id}>
+                            <td>
+                              <strong>{operation.reference}</strong>
+                              <small>{operation.id}</small>
+                            </td>
+                            <td>{humanize(operation.type)}</td>
+                            <td>
+                              <strong>{money(operation.amountMinor, operation.currency)}</strong>
+                            </td>
+                            <td>
+                              <StatusBadge value={operation.status} />
+                            </td>
+                            <td>{date(operation.createdAt, true)}</td>
+                          </tr>
+                        ))}
+                      </tbody>
+                    </table>
+                  </div>
+                )}
+              </section>
+
+              <section className="customer-card">
+                <header className="customer-card-heading">
+                  <div>
+                    <p className="eyebrow">Security</p>
+                    <h2>Sessions and devices</h2>
+                  </div>
+                  <span>{activeSessions} active</span>
+                </header>
+                {!customer.refreshTokens.length ? (
+                  <EmptyState
+                    title="No sessions"
+                    description="This customer has no recorded sessions."
+                  />
+                ) : (
+                  <div className="customer-session-list">
+                    {customer.refreshTokens.map((session) => (
+                      <article key={session.id}>
+                        <div className="customer-session-icon" aria-hidden="true">
+                          {session.platform?.toLowerCase().includes('mobile') ? 'M' : 'W'}
+                        </div>
+                        <div>
+                          <strong>
+                            {session.deviceName ?? session.platform ?? 'Unknown device'}
+                          </strong>
+                          <span>
+                            {session.ip ?? 'IP unavailable'} · Last used{' '}
+                            {date(session.lastUsedAt, true)}
+                          </span>
+                          <small>Expires {date(session.expiresAt, true)}</small>
+                        </div>
+                        <StatusBadge value={session.revoked ? 'revoked' : 'active'} />
+                      </article>
+                    ))}
+                  </div>
+                )}
+              </section>
+            </div>
+
+            <aside className="customer-profile-side">
+              <section className="customer-card">
+                <header className="customer-card-heading">
+                  <div>
+                    <p className="eyebrow">Identity</p>
+                    <h2>Personal information</h2>
+                  </div>
+                </header>
+                <dl className="customer-details-list">
+                  <div>
+                    <dt>Full name</dt>
+                    <dd>{customer.fullName}</dd>
+                  </div>
+                  <div>
+                    <dt>Email address</dt>
+                    <dd>{customer.email}</dd>
+                  </div>
+                  <div>
+                    <dt>Phone number</dt>
+                    <dd>{customer.phone}</dd>
+                  </div>
+                  <div>
+                    <dt>Date of birth</dt>
+                    <dd>{date(customer.dob)}</dd>
+                  </div>
+                  <div>
+                    <dt>Gender</dt>
+                    <dd>{humanize(customer.gender)}</dd>
+                  </div>
+                  <div>
+                    <dt>Customer ID</dt>
+                    <dd className="customer-reference">{customer.id}</dd>
+                  </div>
+                </dl>
+              </section>
+
+              <section className="customer-card">
+                <header className="customer-card-heading">
+                  <div>
+                    <p className="eyebrow">Verification</p>
+                    <h2>Account health</h2>
+                  </div>
+                </header>
+                <div className="customer-health-list">
+                  <div>
+                    <span>Email verification</span>
+                    <StatusBadge value={customer.emailVerified ? 'verified' : 'unverified'} />
+                  </div>
+                  <div>
+                    <span>Phone verification</span>
+                    <StatusBadge value={customer.phoneVerified ? 'verified' : 'unverified'} />
+                  </div>
+                  <div>
+                    <span>KYC status</span>
+                    <StatusBadge value={customer.kycStatus} />
+                  </div>
+                  <div>
+                    <span>Onboarding</span>
+                    <StatusBadge value={customer.onboardingStatus} />
+                  </div>
+                  <div>
+                    <span>Wallet</span>
+                    <StatusBadge
+                      value={
+                        customer.walletStatus ??
+                        (customer.walletAccountNumber ? 'active' : 'not provisioned')
+                      }
+                    />
+                  </div>
+                </div>
+              </section>
+
+              <section className="customer-card customer-pay-card">
+                <header className="customer-card-heading">
+                  <div>
+                    <p className="eyebrow">Payment account</p>
+                    <h2>{customer.walletBankName ?? 'Not provisioned'}</h2>
+                  </div>
+                </header>
+                <strong className="customer-account-number">
+                  {customer.walletAccountNumber ?? 'No account number'}
+                </strong>
+                <span>{customer.walletAccountName ?? customer.fullName}</span>
+                <dl className="customer-balance-list">
+                  <div>
+                    <dt>Available</dt>
+                    <dd>
+                      {money(
+                        customer.customerWallet?.availableBalanceMinor,
+                        customer.customerWallet?.currency,
+                      )}
+                    </dd>
+                  </div>
+                  <div>
+                    <dt>Ledger</dt>
+                    <dd>
+                      {money(
+                        customer.customerWallet?.ledgerBalanceMinor,
+                        customer.customerWallet?.currency,
+                      )}
+                    </dd>
+                  </div>
+                </dl>
+              </section>
+
+              <section className="customer-card">
+                <header className="customer-card-heading">
+                  <div>
+                    <p className="eyebrow">Administration</p>
+                    <h2>Activity history</h2>
+                  </div>
+                </header>
+                {!customer.adminAuditEvents.length ? (
+                  <p className="customer-empty-note">No administrative actions recorded.</p>
+                ) : (
+                  <div className="customer-audit-list">
+                    {customer.adminAuditEvents.map((event) => (
+                      <article key={event.id}>
+                        <i aria-hidden="true" />
+                        <div>
+                          <strong>{humanize(event.action)}</strong>
+                          <span>{event.reason ?? 'No reason supplied'}</span>
+                          <small>{date(event.createdAt, true)}</small>
+                        </div>
+                      </article>
+                    ))}
+                  </div>
+                )}
+              </section>
+            </aside>
+          </div>
+        </div>
+      ) : null}
+    </Page>
+  );
 }
