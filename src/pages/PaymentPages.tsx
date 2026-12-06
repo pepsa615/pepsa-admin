@@ -42,8 +42,8 @@ export function PaymentOverviewPage() {
         <ErrorState
           error={error}
           retry={() => {
-            void sva.reload();
-            void checkout.reload();
+            void sva.reload({ soft: true });
+            void checkout.reload({ soft: true });
           }}
         />
       ) : (
@@ -248,7 +248,7 @@ export function PaymentPlatformsPage() {
               setAction(undefined);
               setOnboardName('');
               setMessage('Platform onboard submitted.');
-              await list.reload();
+              await list.reload({ soft: true });
             } catch (cause) {
               setError(cause instanceof Error ? cause.message : 'Onboard failed');
             }
@@ -288,7 +288,7 @@ export function PaymentPlatformsPage() {
               }
               setAction(undefined);
               setMessage('Platform status update submitted.');
-              await list.reload();
+              await list.reload({ soft: true });
             } catch (cause) {
               setError(cause instanceof Error ? cause.message : 'Status update failed');
             }
@@ -334,7 +334,7 @@ export function PaymentPlatformsPage() {
               if (typeof key === 'string') setOneTimeKey(key);
               setAction(undefined);
               setMessage('API key rotation submitted.');
-              await list.reload();
+              await list.reload({ soft: true });
             } catch (cause) {
               setError(cause instanceof Error ? cause.message : 'Rotate failed');
             }
@@ -601,9 +601,9 @@ export function PaymentSettingsPage() {
         <ErrorState
           error={transfer.error || vas.error || settlement.error || new Error('Load failed')}
           retry={() => {
-            void transfer.reload();
-            void vas.reload();
-            void settlement.reload();
+            void transfer.reload({ soft: true });
+            void vas.reload({ soft: true });
+            void settlement.reload({ soft: true });
           }}
         />
       ) : (
@@ -721,9 +721,9 @@ export function PaymentSettingsPage() {
               await api.mutate(PLATFORM, operation, reason, payload);
               setPatch(undefined);
               setMessage(`${patch} settings update submitted.`);
-              void transfer.reload();
-              void vas.reload();
-              void settlement.reload();
+              void transfer.reload({ soft: true });
+              void vas.reload({ soft: true });
+              void settlement.reload({ soft: true });
             } catch (cause) {
               setError(cause instanceof Error ? cause.message : 'Update failed');
             }
@@ -875,7 +875,7 @@ export function PaymentSvaPage() {
               }
               setOpen(false);
               setMessage('SVA reconcile submitted.');
-              await list.reload();
+              await list.reload({ soft: true });
             } catch (cause) {
               setError(cause instanceof Error ? cause.message : 'Reconcile failed');
             }
@@ -1005,7 +1005,7 @@ export function PaymentCheckoutPage() {
               }
               setOpen(false);
               setMessage('Checkout reconcile submitted.');
-              await list.reload();
+              await list.reload({ soft: true });
             } catch (cause) {
               setError(cause instanceof Error ? cause.message : 'Reconcile failed');
             }

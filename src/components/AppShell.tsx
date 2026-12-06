@@ -16,8 +16,70 @@ type PlatformNav = {
   key: string;
   label: string;
   short: string;
+  icon: string;
   items: NavItem[];
 };
+
+function PlatformIcon({ name }: { name: string }) {
+  const common = {
+    width: 16,
+    height: 16,
+    viewBox: '0 0 24 24',
+    fill: 'none',
+    stroke: 'currentColor',
+    strokeWidth: 1.8,
+    strokeLinecap: 'round' as const,
+    strokeLinejoin: 'round' as const,
+    'aria-hidden': true as const,
+  };
+  switch (name) {
+    case 'bas':
+      return (
+        <svg {...common}>
+          <rect x="4" y="4" width="16" height="16" rx="3" />
+          <path d="M8 12h8M12 8v8" />
+        </svg>
+      );
+    case 'pay':
+      return (
+        <svg {...common}>
+          <rect x="3" y="6" width="18" height="12" rx="2" />
+          <path d="M3 10h18" />
+        </svg>
+      );
+    case 'vendor':
+      return (
+        <svg {...common}>
+          <path d="M4 8h16l-1.5 11h-13L4 8Z" />
+          <path d="M9 8V6a3 3 0 0 1 6 0v2" />
+        </svg>
+      );
+    case 'order':
+      return (
+        <svg {...common}>
+          <circle cx="12" cy="12" r="8" />
+          <path d="M12 8v5l3 2" />
+        </svg>
+      );
+    case 'rider':
+      return (
+        <svg {...common}>
+          <circle cx="7" cy="17" r="2.5" />
+          <circle cx="17" cy="17" r="2.5" />
+          <path d="M9.5 17h5M7 17l2-7h5l2 4" />
+        </svg>
+      );
+    case 'customer':
+      return (
+        <svg {...common}>
+          <circle cx="12" cy="8" r="3.5" />
+          <path d="M5 19c1.5-3.5 4-5 7-5s5.5 1.5 7 5" />
+        </svg>
+      );
+    default:
+      return <span>{name.slice(0, 1).toUpperCase()}</span>;
+  }
+}
 
 const LAST_PATH_KEY = 'pepsa.admin.lastPlatformPath';
 
@@ -45,6 +107,7 @@ const platformsNav: PlatformNav[] = [
     key: 'business-as-a-service',
     label: 'Business as a Service',
     short: 'BAS',
+    icon: 'bas',
     items: [
       { to: '/p/business-as-a-service/overview', label: 'Overview', permission: 'bas.dashboard.read', operation: 'overview' },
       { to: '/p/business-as-a-service/businesses', label: 'Businesses', permission: 'bas.businesses.read', operation: 'businesses' },
@@ -61,6 +124,7 @@ const platformsNav: PlatformNav[] = [
     key: 'pepsa-payment',
     label: 'Pepsa Pay',
     short: 'Pay',
+    icon: 'pay',
     items: [
       { to: '/p/pepsa-payment/overview', label: 'Overview', permission: 'payment.finance.read', operation: 'finance-overview' },
       { to: '/p/pepsa-payment/accounts', label: 'Accounts', permission: 'payment.accounts.read', operation: 'finance-accounts' },
@@ -81,6 +145,7 @@ const platformsNav: PlatformNav[] = [
     key: 'vendor',
     label: 'Vendors',
     short: 'Vendors',
+    icon: 'vendor',
     items: [
       { to: '/p/vendor/overview', label: 'Overview', permission: 'vendor.dashboard.read', operation: 'overview-read' },
       { to: '/p/vendor/vendors', label: 'Directory', permission: 'vendor.businesses.read', operation: 'vendors-list' },
@@ -99,6 +164,7 @@ const platformsNav: PlatformNav[] = [
     key: 'pepsa-order',
     label: 'Orders & fleet',
     short: 'Orders',
+    icon: 'order',
     items: [
       { to: '/p/pepsa-order/overview', label: 'Overview', permission: 'order.fleet.read', operation: 'fleet-health' },
       { to: '/p/pepsa-order/partners', label: 'Partners', permission: 'order.partners.read', operation: 'partners-list' },
@@ -114,6 +180,7 @@ const platformsNav: PlatformNav[] = [
     key: 'rider',
     label: 'Riders',
     short: 'Riders',
+    icon: 'rider',
     items: [
       { to: '/p/rider/overview', label: 'Overview', permission: 'rider.applications.read', operation: 'applications-list' },
       { to: '/p/rider/riders', label: 'Directory', permission: 'rider.applications.read', operation: 'riders-list' },
@@ -127,6 +194,7 @@ const platformsNav: PlatformNav[] = [
     key: 'customer',
     label: 'Customers',
     short: 'Customers',
+    icon: 'customer',
     items: [
       { to: '/p/customer/overview', label: 'Overview', permission: 'customer.customers.read', operation: 'customers-list' },
       { to: '/p/customer/customers', label: 'Directory', permission: 'customer.customers.read', operation: 'customers-list' },
@@ -310,7 +378,9 @@ export function AppShell() {
                         if (!isOpen) openPlatform(platform.key, platform.items[0].to);
                       }}
                     >
-                      <span className="platform-nav-mark">{platform.short.slice(0, 1)}</span>
+                      <span className="platform-nav-mark">
+                        <PlatformIcon name={platform.icon} />
+                      </span>
                       <span className="platform-nav-copy">
                         <strong>{platform.label}</strong>
                         <small>

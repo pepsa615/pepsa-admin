@@ -3,11 +3,17 @@ import { useAuth } from '../app/AuthContext.js';
 import { Page } from '../components/Page.js';
 import { StepUpDialog } from '../components/StepUpDialog.js';
 import { EmptyState, ErrorState, LoadingState, StatusBadge } from '../components/States.js';
-import { SectionCard } from '../components/ui.js';
+import { Metric } from '../components/ui.js';
 import { api, type Platform } from '../core/api.js';
 import { useAsync } from '../core/useAsync.js';
 
 const message = (cause: unknown) => (cause instanceof Error ? cause.message : 'The action failed');
+
+function platformMark(key: string) {
+  const parts = key.split('-').filter(Boolean);
+  if (parts.length >= 2) return (parts[0][0] + parts[1][0]).toUpperCase();
+  return key.slice(0, 2).toUpperCase();
+}
 
 export function PlatformsPage() {
   const auth = useAuth();
@@ -19,6 +25,12 @@ export function PlatformsPage() {
   if (platforms.loading) return <LoadingState label="Loading platforms" />;
   if (platforms.error) return <ErrorState error={platforms.error} retry={platforms.reload} />;
   const items = platforms.data ?? [];
+  const activeRegistry = items.filter(({ status }) => status === 'ACTIVE').length;
+  const productionLive = items.filter(({ environments }) =>
+    environments.some(({ key, status }) => key === 'production' && status === 'ACTIVE'),
+  ).length;
+  const degraded = items.filter(({ status }) => status === 'DEGRADED').length;
+
   return (
     <Page
       eyebrow="Settings · Registry"
@@ -37,6 +49,26 @@ export function PlatformsPage() {
         ) : undefined
       }
     >
+      {items.length ? (
+        <div className="registry-summary metric-grid" aria-label="Registry summary">
+          <Metric
+            label="Registered"
+            value={items.length}
+            note="Products in this control plane"
+          />
+          <Metric
+            label="Registry active"
+            value={activeRegistry}
+            note={`${degraded} degraded · ${items.length - activeRegistry - degraded} other`}
+          />
+          <Metric
+            label="Production live"
+            value={productionLive}
+            note="Host-scoped production lanes"
+          />
+        </div>
+      ) : null}
+
       {!items.length ? (
         <EmptyState
           title="No platforms registered"
@@ -48,18 +80,24 @@ export function PlatformsPage() {
           }
         />
       ) : (
-        <div className="platform-grid">
-          {items.map((platform) => (
-            <PlatformCard
-              key={platform.id}
-              platform={platform}
-              manage={auth.can('admin.platforms.manage')}
-              edit={() => setEditing(platform)}
-              rotateCredentials={() => setRotating(platform)}
-              completed={platforms.reload}
-              requestStepUp={() => setStepUp(true)}
-            />
-          ))}
+        <div className="platform-registry">
+          <header className="registry-section-heading">
+            <h2>Connected products</h2>
+            <p>Adapter health, registry status, and environment access for each registered platform.</p>
+          </header>
+          <div className="platform-registry-grid">
+            {items.map((platform) => (
+              <PlatformCard
+                key={platform.id}
+                platform={platform}
+                manage={auth.can('admin.platforms.manage')}
+                edit={() => setEditing(platform)}
+                rotateCredentials={() => setRotating(platform)}
+                completed={platforms.reload}
+                requestStepUp={() => setStepUp(true)}
+              />
+            ))}
+          </div>
         </div>
       )}
       {creating && <CreatePlatform close={() => setCreating(false)} completed={platforms.reload} />}
@@ -124,39 +162,62 @@ function PlatformCard({
     }
   };
   return (
-    <SectionCard
-      eyebrow={platform.key}
-      title={platform.name}
-      description={platform.description || 'No description provided.'}
-      action={
+    <article className="platform-registry-card">
+      <header className="platform-registry-card__header">
+        <div className="platform-registry-card__identity">
+          <span className="platform-registry-mark" aria-hidden="true">
+            {platformMark(platform.key)}
+          </span>
+          <div>
+            <p className="eyebrow">{platform.key}</p>
+            <h3>{platform.name}</h3>
+          </div>
+        </div>
         <StatusBadge value={health.data?.status ?? (health.loading ? 'checking' : 'unavailable')} />
-      }
-      className="platform-card"
-    >
-      <dl className="review-details">
+      </header>
+
+      <p className="platform-registry-card__description">
+        {platform.description || 'No description provided.'}
+      </p>
+
+      <dl className="platform-registry-meta">
         <div>
-          <dt>Registry status</dt>
+          <dt>Registry</dt>
           <dd>
             <StatusBadge value={platform.status} />
           </dd>
         </div>
         <div>
           <dt>Adapter</dt>
-          <dd>Versioned HTTP · v1</dd>
-        </div>
-        <div>
-          <dt>Environments</dt>
           <dd>
-            {platform.environments.length
-              ? platform.environments.map(({ key, status }) => `${key}: ${status}`).join(' · ')
-              : 'None configured'}{' '}
-            <small className="muted">(host-scoped)</small>
+            <code className="registry-code">bas-http-v1</code>
           </dd>
         </div>
       </dl>
+
+      <div className="platform-env-list">
+        <span className="platform-env-list__label">Environments</span>
+        {platform.environments.length ? (
+          <ul className="platform-env-chips">
+            {platform.environments.map(({ key, status }) => (
+              <li key={key}>
+                <span className="platform-env-chip">
+                  <span>{key}</span>
+                  <StatusBadge value={status} />
+                </span>
+              </li>
+            ))}
+          </ul>
+        ) : (
+          <span className="muted">None configured</span>
+        )}
+        <small className="muted">Access is scoped to the deploy host for each lane.</small>
+      </div>
+
       {envError ? <p className="form-error">{envError}</p> : null}
-      {manage && (
-        <footer className="inline-actions" style={{ marginTop: 12 }}>
+
+      {manage ? (
+        <footer className="platform-registry-card__actions">
           <button className="button secondary" type="button" onClick={edit}>
             Edit details
           </button>
@@ -175,8 +236,8 @@ function PlatformCard({
             </button>
           ) : null}
         </footer>
-      )}
-    </SectionCard>
+      ) : null}
+    </article>
   );
 }
 

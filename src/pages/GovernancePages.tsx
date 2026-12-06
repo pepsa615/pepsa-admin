@@ -35,7 +35,7 @@ export function ApprovalsPage() {
         expiresAt: new Date(Date.now() + Number(form.get('duration')) * 60_000).toISOString(),
       });
       setCreating(false);
-      await data.reload();
+      await data.reload({ soft: true });
     } catch (cause) {
       setError(errorMessage(cause));
     }
@@ -343,7 +343,7 @@ export function AccessReviewsPage() {
         dueAt: new Date(String(form.get('dueAt'))).toISOString(),
       });
       setCreating(false);
-      await data.reload();
+      await data.reload({ soft: true });
     } catch (cause) {
       setError(errorMessage(cause));
     }
@@ -562,7 +562,7 @@ export function EmergencyAccessPage() {
         expiresAt: new Date(Date.now() + Number(form.get('duration')) * 60_000).toISOString(),
       });
       setCreating(false);
-      await data.reload();
+      await data.reload({ soft: true });
     } catch (cause) {
       setError(errorMessage(cause));
     }

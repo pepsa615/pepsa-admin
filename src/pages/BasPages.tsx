@@ -1,12 +1,14 @@
-import { useEffect, useState } from 'react';
-import { Link, useNavigate, useSearchParams } from 'react-router-dom';
+import { useEffect, useMemo, useState } from 'react';
+import { Link, useNavigate, useParams, useSearchParams } from 'react-router-dom';
 import { useAuth } from '../app/AuthContext.js';
 import { StepUpDialog } from '../components/StepUpDialog.js';
 import { Page } from '../components/Page.js';
+import { BreakdownPieChart, ComparisonBarChart } from '../components/Charts.js';
+import { DataTable, type DataTableColumn } from '../components/DataTable.js';
 import { EmptyState, ErrorState, LoadingState, StatusBadge } from '../components/States.js';
 import { ConfirmDialog, Metric, SectionCard } from '../components/ui.js';
-import { api, type BasOverview } from '../core/api.js';
-import { AnalyticsCard, BarChart, DonutChart } from '../components/Analytics.js';
+import { api, ApiError, type BasOverview } from '../core/api.js';
+import { AnalyticsCard } from '../components/Analytics.js';
 import { formatDate, formatMoney } from '../core/format.js';
 import { useAsync } from '../core/useAsync.js';
 
@@ -23,6 +25,104 @@ function businessesQuery(search: string) {
   const trimmed = search.trim();
   if (!trimmed) return '';
   return `?${new URLSearchParams({ q: trimmed })}`;
+}
+
+const platformRetryDelayMs = 600;
+const platformRetryAttempts = 3;
+
+function isTransientPlatformError(cause: unknown) {
+  if (!(cause instanceof ApiError)) return false;
+  if (cause.code === 'PLATFORM_UNAVAILABLE' || cause.code === 'PLATFORM_CIRCUIT_OPEN') {
+    return true;
+  }
+  return cause.status >= 500;
+}
+
+async function withPlatformUnavailableRetry<T>(loader: () => Promise<T>): Promise<T> {
+  let lastError: unknown;
+  for (let attempt = 0; attempt < platformRetryAttempts; attempt += 1) {
+    try {
+      return await loader();
+    } catch (cause) {
+      lastError = cause;
+      if (!isTransientPlatformError(cause) || attempt + 1 >= platformRetryAttempts) {
+        throw cause;
+      }
+      await new Promise((resolve) =>
+        window.setTimeout(resolve, platformRetryDelayMs * (attempt + 1)),
+      );
+    }
+  }
+  throw lastError instanceof Error ? lastError : new Error('Platform request failed');
+}
+
+const csvCell = (value: string | number) => {
+  const text = String(value);
+  return /[",\n\r]/.test(text) ? `"${text.replaceAll('"', '""')}"` : text;
+};
+
+function exportCsv(filename: string, headings: string[], rows: Array<Array<string | number>>) {
+  const content = [headings, ...rows].map((row) => row.map(csvCell).join(',')).join('\r\n');
+  const link = document.createElement('a');
+  link.href = URL.createObjectURL(new Blob([content], { type: 'text/csv;charset=utf-8' }));
+  link.download = filename;
+  link.click();
+  URL.revokeObjectURL(link.href);
+}
+
+async function findBusinessById(businessId: string) {
+  const list = await withPlatformUnavailableRetry(() =>
+    api.operation<Business[]>('business-as-a-service', 'businesses', '?limit=100'),
+  );
+  const business = list.find(({ id }) => id === businessId);
+  if (!business) {
+    throw new Error(
+      'This business is not in the latest businesses list (no get-by-id API). Open it from the directory or adjust filters.',
+    );
+  }
+  return business;
+}
+
+async function findOrderById(orderId: string) {
+  const list = await withPlatformUnavailableRetry(() =>
+    api.operation<Order[]>('business-as-a-service', 'orders', '?limit=100'),
+  );
+  const order = list.find(({ id }) => id === orderId);
+  if (!order) {
+    throw new Error(
+      'This order is not in the latest orders list (no get-by-id API). Lists are capped at 100 rows.',
+    );
+  }
+  return order;
+}
+
+async function findTransactionById(transactionId: string) {
+  const list = await withPlatformUnavailableRetry(() =>
+    api.operation<Transaction[]>('business-as-a-service', 'transactions'),
+  );
+  const transaction = list.find(({ id }) => id === transactionId);
+  if (!transaction) {
+    throw new Error(
+      'This transaction is not in the latest transactions list (no get-by-id API). Lists are capped at 100 rows.',
+    );
+  }
+  return transaction;
+}
+
+function createdInRange(createdAt: string, from: string, to: string) {
+  const timestamp = new Date(createdAt).getTime();
+  if (Number.isNaN(timestamp)) return false;
+  if (from) {
+    const start = new Date(from).getTime();
+    if (!Number.isNaN(start) && timestamp < start) return false;
+  }
+  if (to) {
+    const end = new Date(to);
+    end.setHours(23, 59, 59, 999);
+    const endMs = end.getTime();
+    if (!Number.isNaN(endMs) && timestamp > endMs) return false;
+  }
+  return true;
 }
 
 interface Business {
@@ -74,6 +174,7 @@ interface BusinessDocument {
 }
 interface Order {
   id: string;
+  businessId?: string;
   clientReferenceId: string;
   publicTrackingCode: string;
   status: string;
@@ -81,6 +182,7 @@ interface Order {
   quotedAmount: string;
   currency: string;
   createdAt: string;
+  updatedAt?: string;
   business: { name: string };
   assets: Array<{
     id: string;
@@ -92,6 +194,7 @@ interface Order {
 }
 interface Wallet {
   id: string;
+  businessId?: string;
   status: string;
   environment: string;
   currency: string;
@@ -150,7 +253,7 @@ interface Transaction {
   correlationId?: string;
   createdAt: string;
   environment: string;
-  business: { name: string };
+  business: { id?: string; name: string };
 }
 interface Invoice {
   id: string;
@@ -285,34 +388,30 @@ export function BasOverviewPage() {
             />
           </div>
           <div className="analytics-grid">
-            <AnalyticsCard title="Business review pipeline" description="Current application posture">
-              <DonutChart
-                centerLabel="businesses"
-                centerValue={data.businesses.total}
-                data={[
-                  { label: 'Pending review', value: data.businesses.pendingReview },
-                  {
-                    label: 'Other states',
-                    value: Math.max(0, data.businesses.total - data.businesses.pendingReview),
-                    color: '#355e4a',
-                  },
-                ]}
-              />
-            </AnalyticsCard>
             <AnalyticsCard title="Order activity" description="Live operational distribution">
-              <BarChart
+              <ComparisonBarChart
                 data={[
                   { label: 'Active', value: data.orders.active },
-                  { label: 'Exceptions', value: data.orders.exceptions, color: '#9d0208' },
+                  { label: 'Exceptions', value: data.orders.exceptions },
                   {
                     label: 'Other',
                     value: Math.max(
                       0,
                       data.orders.total - data.orders.active - data.orders.exceptions,
                     ),
-                    color: '#69736d',
                   },
                 ]}
+              />
+            </AnalyticsCard>
+            <AnalyticsCard title="Business review pipeline" description="Share pending vs other states">
+              <BreakdownPieChart
+                data={[
+                  { label: 'Pending review', value: data.businesses.pendingReview },
+                  {
+                    label: 'Other states',
+                    value: Math.max(0, data.businesses.total - data.businesses.pendingReview),
+                  },
+                ].filter((row) => row.value > 0)}
               />
             </AnalyticsCard>
           </div>
@@ -409,7 +508,7 @@ export function BusinessesPage() {
         status,
       });
       setReview(undefined);
-      await result.reload();
+      await result.reload({ soft: true });
     } catch (cause) {
       setError(cause instanceof Error ? cause.message : 'Review failed');
     }
@@ -418,7 +517,7 @@ export function BusinessesPage() {
     try {
       await api.mutate('business-as-a-service', 'asset-legal-hold', reason, { assetId, action });
       setReview(undefined);
-      await result.reload();
+      await result.reload({ soft: true });
     } catch (cause) {
       setError(cause instanceof Error ? cause.message : 'Legal hold operation failed');
     }
@@ -470,65 +569,89 @@ export function BusinessesPage() {
           }
         />
       ) : (
-        <div className="table-panel">
-          <table aria-label="Businesses">
-            <thead>
-              <tr>
-                <th>
-                  <span className="sr-only">Select</span>
-                </th>
-                <th>Business</th>
-                <th>Status</th>
-                <th>Payment</th>
-                <th>Active context</th>
-                <th>API access</th>
-                <th>Joined</th>
-                <th />
-              </tr>
-            </thead>
-            <tbody>
-              {result.data.map((business) => (
-                <tr key={business.id}>
-                  <td>
-                    <input
-                      type="checkbox"
-                      aria-label={`Select ${business.name}`}
-                      checked={selectedIds.has(business.id)}
-                      onChange={(event) =>
-                        setSelectedIds((current) => {
-                          const next = new Set(current);
-                          if (event.target.checked) next.add(business.id);
-                          else next.delete(business.id);
-                          return next;
-                        })
-                      }
-                    />
-                  </td>
-                  <td>
+        <DataTable
+          ariaLabel="Businesses"
+          rows={result.data}
+          rowKey={(business) => business.id}
+          emptyTitle={debouncedSearch.trim() ? 'No matching businesses' : 'No businesses'}
+          emptyDescription={
+            debouncedSearch.trim()
+              ? 'Try another name, email, phone, or RC number.'
+              : 'BAS tenants will appear here.'
+          }
+          columns={[
+            {
+              header: <span className="sr-only">Select</span>,
+              key: 'select',
+              cell: (business) => (
+                <input
+                  type="checkbox"
+                  aria-label={`Select ${business.name}`}
+                  checked={selectedIds.has(business.id)}
+                  onChange={(event) =>
+                    setSelectedIds((current) => {
+                      const next = new Set(current);
+                      if (event.target.checked) next.add(business.id);
+                      else next.delete(business.id);
+                      return next;
+                    })
+                  }
+                />
+              ),
+            },
+            {
+              header: 'Business',
+              cell: (business) => (
+                <>
+                  <Link
+                    className="text-link"
+                    to={`/p/business-as-a-service/businesses/${business.id}`}
+                  >
                     <strong>{business.name}</strong>
-                    <small>{business.email}</small>
-                  </td>
-                  <td>
-                    <StatusBadge value={business.status} />
-                  </td>
-                  <td>
-                    <StatusBadge value={business.paymentMethod ?? 'INSTANT'} />
-                  </td>
-                  <td>{business.environment}</td>
-                  <td>
-                    <StatusBadge value={business.apiAccessStatus} />
-                  </td>
-                  <td>{formatDate(business.createdAt)}</td>
-                  <td>
-                    <button className="text-link" onClick={() => setReview(business)}>
-                      View
-                    </button>
-                  </td>
-                </tr>
-              ))}
-            </tbody>
-          </table>
-        </div>
+                  </Link>
+                  <small>{business.email}</small>
+                </>
+              ),
+            },
+            {
+              header: 'Status',
+              cell: (business) => <StatusBadge value={business.status} />,
+            },
+            {
+              header: 'Payment',
+              cell: (business) => <StatusBadge value={business.paymentMethod ?? 'INSTANT'} />,
+            },
+            {
+              header: 'Active context',
+              cell: (business) => business.environment,
+            },
+            {
+              header: 'API access',
+              cell: (business) => <StatusBadge value={business.apiAccessStatus} />,
+            },
+            {
+              header: 'Joined',
+              cell: (business) => formatDate(business.createdAt),
+            },
+            {
+              header: '',
+              key: 'actions',
+              cell: (business) => (
+                <div className="inline-actions">
+                  <Link
+                    className="text-link"
+                    to={`/p/business-as-a-service/businesses/${business.id}`}
+                  >
+                    Details
+                  </Link>
+                  <button className="text-link" type="button" onClick={() => setReview(business)}>
+                    Review
+                  </button>
+                </div>
+              ),
+            },
+          ]}
+        />
       )}
       {review && (
         <ReviewDialog
@@ -555,7 +678,7 @@ export function BusinessesPage() {
           close={() => setPaymentTerms(undefined)}
           completed={async () => {
             setPaymentTerms(undefined);
-            await result.reload();
+            await result.reload({ soft: true });
           }}
         />
       )}
@@ -566,7 +689,7 @@ export function BusinessesPage() {
           completed={async () => {
             setBulk(false);
             setSelectedIds(new Set());
-            await result.reload();
+            await result.reload({ soft: true });
           }}
         />
       )}
@@ -1137,6 +1260,500 @@ function PaymentTermsDialog({
   );
 }
 
+export function BusinessDetailPage() {
+  const { businessId = '' } = useParams();
+  const [exportFrom, setExportFrom] = useState('');
+  const [exportTo, setExportTo] = useState('');
+  const businessResult = useAsync(
+    () => (businessId ? findBusinessById(businessId) : Promise.reject(new Error('Missing business id'))),
+    [businessId],
+  );
+  const relatedResult = useAsync(async () => {
+    if (!businessId) {
+      return {
+        orders: [] as Order[],
+        transactions: [] as Transaction[],
+        wallet: undefined as Wallet | undefined,
+      };
+    }
+    const [orders, transactions, wallets] = await Promise.all([
+      withPlatformUnavailableRetry(() =>
+        api.operation<Order[]>('business-as-a-service', 'orders', '?limit=100'),
+      ),
+      withPlatformUnavailableRetry(() =>
+        api.operation<Transaction[]>('business-as-a-service', 'transactions'),
+      ),
+      withPlatformUnavailableRetry(() =>
+        api.operation<Wallet[]>('business-as-a-service', 'finance'),
+      ),
+    ]);
+    return {
+      orders: orders.filter((order) => order.businessId === businessId),
+      transactions: transactions.filter((item) => item.business.id === businessId),
+      wallet: wallets.find((item) => item.businessId === businessId),
+    };
+  }, [businessId]);
+
+  const business = businessResult.data;
+  const related = relatedResult.data;
+  const orderRows = related?.orders ?? [];
+  const transactionRows = related?.transactions ?? [];
+  const orderStatusChart = useMemo(() => {
+    const counts: Record<string, number> = {};
+    for (const order of orderRows) {
+      counts[order.status] = (counts[order.status] ?? 0) + 1;
+    }
+    return Object.entries(counts).map(([label, value]) => ({ label, value }));
+  }, [orderRows]);
+  const transactionCategoryChart = useMemo(() => {
+    const counts: Record<string, number> = {};
+    for (const item of transactionRows) {
+      const label = `${item.type} · ${item.category}`;
+      counts[label] = (counts[label] ?? 0) + 1;
+    }
+    return Object.entries(counts).map(([label, value]) => ({ label, value }));
+  }, [transactionRows]);
+
+  const exportOrdersCsv = () => {
+    if (!business) return;
+    const rows = orderRows.filter((order) => createdInRange(order.createdAt, exportFrom, exportTo));
+    if (!rows.length) return;
+    exportCsv(
+      `${business.name}-orders.csv`,
+      ['Reference', 'Tracking', 'Status', 'Delivery', 'Amount', 'Created'],
+      rows.map((order) => [
+        order.clientReferenceId,
+        order.publicTrackingCode,
+        order.status,
+        order.deliveryType,
+        formatMoney(Number(order.quotedAmount), order.currency),
+        formatDate(order.createdAt),
+      ]),
+    );
+  };
+
+  const exportTransactionsCsv = () => {
+    if (!business || !transactionRows.length) return;
+    exportCsv(
+      `${business.name}-transactions.csv`,
+      ['Type', 'Category', 'Status', 'Amount', 'Reference', 'Created'],
+      transactionRows.map((item) => [
+        item.type,
+        item.category,
+        item.status,
+        formatMoney(Number(item.amount), item.currency),
+        item.referenceId ?? '',
+        formatDate(item.createdAt),
+      ]),
+    );
+  };
+
+  return (
+    <Page
+      eyebrow="Business as a Service"
+      title={business?.name ?? 'Business details'}
+      description="Tenant profile, wallet exposure, and recent fulfillment activity from list operations (no dedicated get-by-id API)."
+      action={
+        <Link className="button secondary" to="/p/business-as-a-service/businesses">
+          Back to businesses
+        </Link>
+      }
+    >
+      {businessResult.loading ? (
+        <LoadingState />
+      ) : businessResult.error || !business ? (
+        <ErrorState error={businessResult.error ?? new Error('Business not found')} retry={businessResult.reload} />
+      ) : (
+        <>
+          <div className="metric-grid">
+            <Metric label="Recent orders" value={orderRows.length} note="From orders list (max 100 rows)" />
+            <Metric label="Recent transactions" value={transactionRows.length} note="From transactions list (max 100 rows)" />
+            <Metric
+              label="Wallet balance"
+              value={
+                related?.wallet
+                  ? formatMoney(Number(related.wallet.currentBalance), related.wallet.currency)
+                  : '—'
+              }
+              note={
+                related?.wallet
+                  ? `${formatMoney(Number(related.wallet.reservedBalance), related.wallet.currency)} reserved`
+                  : 'No wallet row returned for this tenant'
+              }
+            />
+            <Metric label="API access" value={business.apiAccessStatus} note={business.rateLimitTier} />
+          </div>
+          {!relatedResult.loading && !relatedResult.error ? (
+            <div className="analytics-grid">
+              <AnalyticsCard
+                title="Orders by status"
+                description="Distribution from the loaded orders list"
+              >
+                {orderStatusChart.length ? (
+                  <BreakdownPieChart data={orderStatusChart} />
+                ) : (
+                  <p className="muted">No orders in the latest fetch.</p>
+                )}
+              </AnalyticsCard>
+              <AnalyticsCard
+                title="Transactions by type"
+                description="Wallet movements from the loaded transactions list"
+              >
+                {transactionCategoryChart.length ? (
+                  <ComparisonBarChart data={transactionCategoryChart} horizontal />
+                ) : (
+                  <p className="muted">No transactions in the latest fetch.</p>
+                )}
+              </AnalyticsCard>
+            </div>
+          ) : null}
+          <div className="filter-bar">
+            <label>
+              Export from
+              <input
+                type="date"
+                value={exportFrom}
+                onChange={(event) => setExportFrom(event.target.value)}
+              />
+            </label>
+            <label>
+              Export to
+              <input
+                type="date"
+                value={exportTo}
+                onChange={(event) => setExportTo(event.target.value)}
+              />
+            </label>
+            <p className="muted">
+              CSV exports include only rows whose created date falls in this range. Leave blank for
+              all loaded rows.
+            </p>
+          </div>
+          <div className="content-grid">
+            <SectionCard eyebrow="Profile" title="Company" description="Loaded from the businesses list operation.">
+              <dl className="review-details">
+                <div>
+                  <dt>Status</dt>
+                  <dd>
+                    <StatusBadge value={business.status} />
+                  </dd>
+                </div>
+                <div>
+                  <dt>Contact</dt>
+                  <dd>{business.email}</dd>
+                  <dd>{business.phone ?? '—'}</dd>
+                </div>
+                <div>
+                  <dt>Payment</dt>
+                  <dd>{business.paymentMethod ?? 'INSTANT'}</dd>
+                </div>
+                <div>
+                  <dt>Joined</dt>
+                  <dd>{formatDate(business.createdAt)}</dd>
+                </div>
+              </dl>
+            </SectionCard>
+            <SectionCard
+              eyebrow="Shortcuts"
+              title="Related screens"
+              description="Jump to pricing or fulfillment lists for this tenant."
+            >
+              <div className="attention-list">
+                <Link to={`/p/business-as-a-service/pricing?businessId=${business.id}`}>
+                  <span className="attention-icon warning">→</span>
+                  <div>
+                    <strong>Pricing rules</strong>
+                    <small>Business overrides and platform defaults</small>
+                  </div>
+                </Link>
+                <Link to="/p/business-as-a-service/orders">
+                  <span className="attention-icon warning">→</span>
+                  <div>
+                    <strong>All orders</strong>
+                    <small>Cross-tenant fulfillment directory</small>
+                  </div>
+                </Link>
+              </div>
+            </SectionCard>
+          </div>
+          {relatedResult.loading ? (
+            <LoadingState label="Loading related activity" />
+          ) : relatedResult.error ? (
+            <ErrorState error={relatedResult.error} retry={relatedResult.reload} />
+          ) : (
+            <>
+              <SectionCard
+                eyebrow="Fulfillment"
+                title="Recent orders"
+                description="Filtered client-side from the orders operation. Per-business query filters are not exposed."
+                action={
+                  orderRows.length ? (
+                    <button className="button secondary" type="button" onClick={exportOrdersCsv}>
+                      Export orders CSV
+                    </button>
+                  ) : null
+                }
+              >
+                <DataTable
+                  ariaLabel="Business orders"
+                  rows={orderRows}
+                  rowKey={(order) => order.id}
+                  emptyTitle="No orders in the loaded list"
+                  emptyDescription="This tenant has no rows in the latest orders fetch, or the order is outside the 100-row cap."
+                  columns={[
+                    {
+                      header: 'Reference',
+                      cell: (order) => (
+                        <>
+                          <Link
+                            className="text-link"
+                            to={`/p/business-as-a-service/orders/${order.id}`}
+                          >
+                            <strong>{order.clientReferenceId}</strong>
+                          </Link>
+                          <small>{order.publicTrackingCode}</small>
+                        </>
+                      ),
+                    },
+                    { header: 'Status', cell: (order) => <StatusBadge value={order.status} /> },
+                    { header: 'Delivery', cell: (order) => order.deliveryType },
+                    {
+                      header: 'Amount',
+                      cell: (order) => formatMoney(Number(order.quotedAmount), order.currency),
+                    },
+                    { header: 'Created', cell: (order) => formatDate(order.createdAt) },
+                  ]}
+                />
+              </SectionCard>
+              <SectionCard
+                eyebrow="Ledger"
+                title="Recent transactions"
+                description="Filtered client-side from the transactions operation (max 100 rows per tenant)."
+                action={
+                  transactionRows.length ? (
+                    <button
+                      className="button secondary"
+                      type="button"
+                      onClick={exportTransactionsCsv}
+                    >
+                      Export transactions CSV
+                    </button>
+                  ) : null
+                }
+              >
+                <DataTable
+                  ariaLabel="Business transactions"
+                  rows={transactionRows}
+                  rowKey={(item) => item.id}
+                  emptyTitle="No transactions in the loaded list"
+                  emptyDescription="Wallet movements for this tenant are not present in the latest transactions fetch."
+                  columns={[
+                    {
+                      header: 'Reference',
+                      cell: (item) => (
+                        <Link
+                          className="text-link"
+                          to={`/p/business-as-a-service/transactions/${item.id}`}
+                        >
+                          <code>{item.referenceId ?? item.id.slice(0, 8)}</code>
+                        </Link>
+                      ),
+                    },
+                    { header: 'Type', cell: (item) => item.type },
+                    { header: 'Category', cell: (item) => item.category },
+                    { header: 'Status', cell: (item) => <StatusBadge value={item.status} /> },
+                    {
+                      header: 'Amount',
+                      cell: (item) => formatMoney(Number(item.amount), item.currency),
+                    },
+                    { header: 'Created', cell: (item) => formatDate(item.createdAt) },
+                  ]}
+                />
+              </SectionCard>
+            </>
+          )}
+        </>
+      )}
+    </Page>
+  );
+}
+
+export function OrderDetailPage() {
+  const { orderId = '' } = useParams();
+  const orderResult = useAsync(
+    () => (orderId ? findOrderById(orderId) : Promise.reject(new Error('Missing order id'))),
+    [orderId],
+  );
+  const order = orderResult.data;
+
+  return (
+    <Page
+      eyebrow="Business as a Service"
+      title={order ? order.clientReferenceId : 'Order details'}
+      description="Single order fields from the orders list operation. Dispatch assignment is not included in this API."
+      action={
+        <Link className="button secondary" to="/p/business-as-a-service/orders">
+          Back to orders
+        </Link>
+      }
+    >
+      {orderResult.loading ? (
+        <LoadingState />
+      ) : orderResult.error || !order ? (
+        <ErrorState error={orderResult.error ?? new Error('Order not found')} retry={orderResult.reload} />
+      ) : (
+        <>
+          <div className="metric-grid">
+            <Metric label="Status" value={order.status} note={order.deliveryType} />
+            <Metric
+              label="Quoted amount"
+              value={formatMoney(Number(order.quotedAmount), order.currency)}
+              note={order.publicTrackingCode}
+            />
+            <Metric label="Created" value={formatDate(order.createdAt)} note={order.updatedAt ? `Updated ${formatDate(order.updatedAt)}` : 'No updated timestamp'} />
+            <Metric label="Business" value={order.business.name} note={order.businessId ?? 'Business id not returned'} />
+          </div>
+          <div className="content-grid">
+            <SectionCard eyebrow="Identifiers" title="References">
+              <dl className="review-details">
+                <div>
+                  <dt>Order id</dt>
+                  <dd>
+                    <code>{order.id}</code>
+                  </dd>
+                </div>
+                <div>
+                  <dt>Client reference</dt>
+                  <dd>{order.clientReferenceId}</dd>
+                </div>
+                <div>
+                  <dt>Public tracking</dt>
+                  <dd>{order.publicTrackingCode}</dd>
+                </div>
+              </dl>
+            </SectionCard>
+            <SectionCard eyebrow="Fulfillment" title="Assignment">
+              <EmptyState
+                title="Dispatch assignment not available"
+                description="The internal-admin orders operation does not return rider or dispatch assignment fields. Use Pepsa Order operations for live assignment data."
+              />
+            </SectionCard>
+          </div>
+          <SectionCard eyebrow="Evidence" title="Proof of delivery">
+            {order.assets.length ? (
+              <DataTable
+                ariaLabel="Order POD assets"
+                rows={order.assets}
+                rowKey={(asset) => asset.id}
+                pageSize={15}
+                emptyTitle="No POD assets"
+                emptyDescription="No proof-of-delivery uploads on this order."
+                columns={[
+                  { header: 'Asset', cell: (asset) => asset.filename ?? asset.id.slice(0, 8) },
+                  {
+                    header: 'Retention',
+                    cell: (asset) =>
+                      asset.legalHoldAt
+                        ? `Legal hold since ${formatDate(asset.legalHoldAt)}`
+                        : asset.retentionExpiresAt
+                          ? `Until ${formatDate(asset.retentionExpiresAt)}`
+                          : 'No automated expiry',
+                  },
+                ]}
+              />
+            ) : (
+              <EmptyState
+                title="No POD evidence"
+                description="This order has no proof-of-delivery assets in the orders list payload."
+              />
+            )}
+          </SectionCard>
+        </>
+      )}
+    </Page>
+  );
+}
+
+export function TransactionDetailPage() {
+  const { transactionId = '' } = useParams();
+  const result = useAsync(
+    () =>
+      transactionId
+        ? findTransactionById(transactionId)
+        : Promise.reject(new Error('Missing transaction id')),
+    [transactionId],
+  );
+  const transaction = result.data;
+
+  return (
+    <Page
+      eyebrow="Business as a Service"
+      title={transaction ? transaction.referenceId ?? transaction.id.slice(0, 8) : 'Transaction details'}
+      description="Single wallet movement from the transactions list operation."
+      action={
+        <Link className="button secondary" to="/p/business-as-a-service/transactions">
+          Back to transactions
+        </Link>
+      }
+    >
+      {result.loading ? (
+        <LoadingState />
+      ) : result.error || !transaction ? (
+        <ErrorState
+          error={result.error ?? new Error('Transaction not found')}
+          retry={result.reload}
+        />
+      ) : (
+        <>
+          <div className="metric-grid">
+            <Metric label="Status" value={transaction.status} note={transaction.environment} />
+            <Metric
+              label="Amount"
+              value={formatMoney(Number(transaction.amount), transaction.currency)}
+              note={transaction.type}
+            />
+            <Metric label="Category" value={transaction.category} note={transaction.business.name} />
+            <Metric label="Created" value={formatDate(transaction.createdAt)} />
+          </div>
+          <SectionCard eyebrow="Identifiers" title="Ledger references">
+            <dl className="review-details">
+              <div>
+                <dt>Transaction id</dt>
+                <dd>
+                  <code>{transaction.id}</code>
+                </dd>
+              </div>
+              <div>
+                <dt>Reference</dt>
+                <dd>{transaction.referenceId ?? '—'}</dd>
+              </div>
+              <div>
+                <dt>Correlation</dt>
+                <dd>{transaction.correlationId ?? '—'}</dd>
+              </div>
+              <div>
+                <dt>Business</dt>
+                <dd>
+                  {transaction.business.id ? (
+                    <Link
+                      className="text-link"
+                      to={`/p/business-as-a-service/businesses/${transaction.business.id}`}
+                    >
+                      {transaction.business.name}
+                    </Link>
+                  ) : (
+                    transaction.business.name
+                  )}
+                </dd>
+              </div>
+            </dl>
+          </SectionCard>
+        </>
+      )}
+    </Page>
+  );
+}
+
 export function OrdersPage() {
   const auth = useAuth();
   const result = useAsync(() => api.operation<Order[]>('business-as-a-service', 'orders'), []);
@@ -1154,7 +1771,7 @@ export function OrdersPage() {
         action,
       });
       setHoldPrompt(undefined);
-      await result.reload();
+      await result.reload({ soft: true });
     } catch (cause) {
       setHoldError(cause instanceof Error ? cause.message : 'Legal hold operation failed');
     } finally {
@@ -1187,61 +1804,66 @@ export function OrdersPage() {
         description="Every BAS fulfillment in one list. Use status and POD columns to spot exceptions; legal holds block automated evidence deletion."
         emptyDescription="Orders appear when businesses create shipments through the BAS API."
         result={result}
-        headers={[
-          'Reference',
-          'Business',
-          'Status',
-          'Delivery',
-          'Amount',
-          'POD evidence',
-          'Created',
+        columns={[
+          {
+            header: 'Reference',
+            cell: (order) => (
+              <>
+                <Link
+                  className="text-link"
+                  to={`/p/business-as-a-service/orders/${order.id}`}
+                >
+                  <strong>{order.clientReferenceId}</strong>
+                </Link>
+                <small>{order.publicTrackingCode}</small>
+              </>
+            ),
+          },
+          { header: 'Business', cell: (order) => order.business.name },
+          { header: 'Status', cell: (order) => <StatusBadge value={order.status} /> },
+          { header: 'Delivery', cell: (order) => order.deliveryType },
+          {
+            header: 'Amount',
+            cell: (order) => formatMoney(Number(order.quotedAmount), order.currency),
+          },
+          {
+            header: 'POD evidence',
+            cell: (order) => (
+              <>
+                {!order.assets.length && <small>None</small>}
+                {order.assets.map((asset) => (
+                  <div key={asset.id} className="inline-actions">
+                    <small>
+                      {asset.legalHoldAt
+                        ? `Held since ${formatDate(asset.legalHoldAt)}`
+                        : asset.retentionExpiresAt
+                          ? `Until ${formatDate(asset.retentionExpiresAt)}`
+                          : 'No automated expiry'}
+                    </small>
+                    {auth.can('bas.assets.legal-hold') ? (
+                      <button
+                        type="button"
+                        className="text-link"
+                        disabled={Boolean(busyAssetId)}
+                        onClick={() => {
+                          setHoldError('');
+                          setHoldPrompt(asset);
+                        }}
+                      >
+                        {busyAssetId === asset.id
+                          ? 'Applying…'
+                          : asset.legalHoldAt
+                            ? 'Release hold'
+                            : 'Place hold'}
+                      </button>
+                    ) : null}
+                  </div>
+                ))}
+              </>
+            ),
+          },
+          { header: 'Created', cell: (order) => formatDate(order.createdAt) },
         ]}
-        row={(order) => (
-          <>
-            <td>
-              <strong>{order.clientReferenceId}</strong>
-              <small>{order.publicTrackingCode}</small>
-            </td>
-            <td>{order.business.name}</td>
-            <td>
-              <StatusBadge value={order.status} />
-            </td>
-            <td>{order.deliveryType}</td>
-            <td>{formatMoney(Number(order.quotedAmount), order.currency)}</td>
-            <td>
-              {!order.assets.length && <small>None</small>}
-              {order.assets.map((asset) => (
-                <div key={asset.id}>
-                  <small>
-                    {asset.legalHoldAt
-                      ? `Held since ${formatDate(asset.legalHoldAt)}`
-                      : asset.retentionExpiresAt
-                        ? `Until ${formatDate(asset.retentionExpiresAt)}`
-                        : 'No automated expiry'}
-                  </small>
-                  {auth.can('bas.assets.legal-hold') && (
-                    <button
-                      type="button"
-                      className="text-link"
-                      disabled={Boolean(busyAssetId)}
-                      onClick={() => {
-                        setHoldError('');
-                        setHoldPrompt(asset);
-                      }}
-                    >
-                      {busyAssetId === asset.id
-                        ? 'Applying…'
-                        : asset.legalHoldAt
-                          ? 'Release hold'
-                          : 'Place hold'}
-                    </button>
-                  )}
-                </div>
-              ))}
-            </td>
-            <td>{formatDate(order.createdAt)}</td>
-          </>
-        )}
       />
     </>
   );
@@ -1254,22 +1876,28 @@ export function FinancePage() {
       description="Wallet exposure across BAS tenants. Balances are read-only here; wallet adjustments use a separate critical-risk workflow."
       emptyDescription="Wallets are created when a business is approved and funds their account."
       result={result}
-      headers={['Business', 'Environment', 'Status', 'Balance', 'Reserved', 'Updated']}
-      row={(wallet) => (
-        <>
-          <td>
-            <strong>{wallet.business.name}</strong>
-            <small>{wallet.business.email}</small>
-          </td>
-          <td>{wallet.environment}</td>
-          <td>
-            <StatusBadge value={wallet.status} />
-          </td>
-          <td>{formatMoney(Number(wallet.currentBalance), wallet.currency)}</td>
-          <td>{formatMoney(Number(wallet.reservedBalance), wallet.currency)}</td>
-          <td>{formatDate(wallet.updatedAt)}</td>
-        </>
-      )}
+      columns={[
+        {
+          header: 'Business',
+          cell: (wallet) => (
+            <>
+              <strong>{wallet.business.name}</strong>
+              <small>{wallet.business.email}</small>
+            </>
+          ),
+        },
+        { header: 'Environment', cell: (wallet) => wallet.environment },
+        { header: 'Status', cell: (wallet) => <StatusBadge value={wallet.status} /> },
+        {
+          header: 'Balance',
+          cell: (wallet) => formatMoney(Number(wallet.currentBalance), wallet.currency),
+        },
+        {
+          header: 'Reserved',
+          cell: (wallet) => formatMoney(Number(wallet.reservedBalance), wallet.currency),
+        },
+        { header: 'Updated', cell: (wallet) => formatDate(wallet.updatedAt) },
+      ]}
     />
   );
 }
@@ -1472,7 +2100,7 @@ export function PricingPage() {
           completed={async () => {
             setEditing(false);
             setError('');
-            await result.reload();
+            await result.reload({ soft: true });
           }}
           failed={setError}
         />
@@ -1483,7 +2111,7 @@ export function PricingPage() {
           completed={async () => {
             setImporting(false);
             setError('');
-            await result.reload();
+            await result.reload({ soft: true });
           }}
           failed={setError}
         />
@@ -1496,7 +2124,7 @@ export function PricingPage() {
           completed={async () => {
             setVersionChange(undefined);
             setError('');
-            await result.reload();
+            await result.reload({ soft: true });
           }}
           failed={setError}
         />
@@ -1857,22 +2485,29 @@ export function TransactionsPage() {
       description="Read-only ledger of wallet movements. Use correlation references when tracing a dispute."
       emptyDescription="Transactions appear as businesses fund wallets and pay for deliveries."
       result={result}
-      headers={['Business', 'Environment', 'Type', 'Category', 'Status', 'Amount', 'Created']}
-      row={(item) => (
-        <>
-          <td>{item.business.name}</td>
-          <td>
-            <StatusBadge value={item.environment} />
-          </td>
-          <td>{item.type}</td>
-          <td>{item.category}</td>
-          <td>
-            <StatusBadge value={item.status} />
-          </td>
-          <td>{formatMoney(Number(item.amount), item.currency)}</td>
-          <td>{formatDate(item.createdAt)}</td>
-        </>
-      )}
+      columns={[
+        {
+          header: 'Reference',
+          cell: (item) => (
+            <Link
+              className="text-link"
+              to={`/p/business-as-a-service/transactions/${item.id}`}
+            >
+              <code>{item.referenceId ?? item.id.slice(0, 8)}</code>
+            </Link>
+          ),
+        },
+        { header: 'Business', cell: (item) => item.business.name },
+        { header: 'Environment', cell: (item) => <StatusBadge value={item.environment} /> },
+        { header: 'Type', cell: (item) => item.type },
+        { header: 'Category', cell: (item) => item.category },
+        { header: 'Status', cell: (item) => <StatusBadge value={item.status} /> },
+        {
+          header: 'Amount',
+          cell: (item) => formatMoney(Number(item.amount), item.currency),
+        },
+        { header: 'Created', cell: (item) => formatDate(item.createdAt) },
+      ]}
     />
   );
 }
@@ -1885,40 +2520,87 @@ export function InvoicesPage() {
       description="Billing periods and payment status for postpaid tenants."
       emptyDescription="Invoices are generated on each tenant billing cycle."
       result={result}
-      headers={['Business', 'Environment', 'Cycle', 'Status', 'Subtotal', 'Paid', 'Due']}
-      row={(item) => (
-        <>
-          <td>{item.business.name}</td>
-          <td>
-            <StatusBadge value={item.environment} />
-          </td>
-          <td>{item.billingCycle}</td>
-          <td>
-            <StatusBadge value={item.status} />
-          </td>
-          <td>{formatMoney(Number(item.subtotal), item.currency)}</td>
-          <td>{formatMoney(Number(item.paidAmount), item.currency)}</td>
-          <td>{formatDate(item.dueAt)}</td>
-        </>
-      )}
+      columns={[
+        { header: 'Business', cell: (item) => item.business.name },
+        { header: 'Environment', cell: (item) => <StatusBadge value={item.environment} /> },
+        { header: 'Cycle', cell: (item) => item.billingCycle },
+        { header: 'Status', cell: (item) => <StatusBadge value={item.status} /> },
+        {
+          header: 'Subtotal',
+          cell: (item) => formatMoney(Number(item.subtotal), item.currency),
+        },
+        {
+          header: 'Paid',
+          cell: (item) => formatMoney(Number(item.paidAmount), item.currency),
+        },
+        { header: 'Due', cell: (item) => formatDate(item.dueAt) },
+      ]}
     />
   );
 }
 
+type IntegrationLoadState<T> = {
+  data?: T;
+  error?: Error;
+  loading: boolean;
+};
+
+function emptyIntegrationState<T>(): IntegrationLoadState<T> {
+  return { loading: true };
+}
+
 export function IntegrationsPage() {
   const auth = useAuth();
-  const keys = useAsync(
-    () => api.operation<ApiKeyRecord[]>('business-as-a-service', 'api-keys'),
-    [],
+  const [keys, setKeys] = useState<IntegrationLoadState<ApiKeyRecord[]>>(emptyIntegrationState);
+  const [endpoints, setEndpoints] = useState<IntegrationLoadState<WebhookEndpoint[]>>(
+    emptyIntegrationState,
   );
-  const webhooks = useAsync(
-    () => api.operation<WebhookDelivery[]>('business-as-a-service', 'webhooks'),
-    [],
+  const [webhooks, setWebhooks] = useState<IntegrationLoadState<WebhookDelivery[]>>(
+    emptyIntegrationState,
   );
-  const endpoints = useAsync(
-    () => api.operation<WebhookEndpoint[]>('business-as-a-service', 'webhook-endpoints'),
-    [],
-  );
+
+  const reloadIntegrations = async () => {
+    setKeys({ loading: true });
+    setEndpoints({ loading: true });
+    setWebhooks({ loading: true });
+    const toError = (cause: unknown) =>
+      cause instanceof Error ? cause : new Error('Integrations failed to load');
+    try {
+      const keyRows = await withPlatformUnavailableRetry(() =>
+        api.operation<ApiKeyRecord[]>('business-as-a-service', 'api-keys'),
+      );
+      setKeys({ data: keyRows, loading: false });
+    } catch (cause) {
+      const error = toError(cause);
+      setKeys({ error, loading: false });
+      setEndpoints({ loading: false });
+      setWebhooks({ loading: false });
+      return;
+    }
+    try {
+      const endpointRows = await withPlatformUnavailableRetry(() =>
+        api.operation<WebhookEndpoint[]>('business-as-a-service', 'webhook-endpoints'),
+      );
+      setEndpoints({ data: endpointRows, loading: false });
+    } catch (cause) {
+      const error = toError(cause);
+      setEndpoints({ error, loading: false });
+      setWebhooks({ loading: false });
+      return;
+    }
+    try {
+      const webhookRows = await withPlatformUnavailableRetry(() =>
+        api.operation<WebhookDelivery[]>('business-as-a-service', 'webhooks'),
+      );
+      setWebhooks({ data: webhookRows, loading: false });
+    } catch (cause) {
+      setWebhooks({ error: toError(cause), loading: false });
+    }
+  };
+
+  useEffect(() => {
+    void reloadIntegrations();
+  }, []);
   const [selected, setSelected] = useState<WebhookDelivery>();
   const [credentialAction, setCredentialAction] = useState<{
     operation: 'api-keys-revoke' | 'webhooks-disable';
@@ -1936,7 +2618,7 @@ export function IntegrationsPage() {
       });
       setSelected(undefined);
       setReason('');
-      await webhooks.reload();
+      await reloadIntegrations();
     } catch (cause) {
       setError(cause instanceof Error ? cause.message : 'Replay failed');
     }
@@ -1950,7 +2632,7 @@ export function IntegrationsPage() {
       });
       setCredentialAction(undefined);
       setReason('');
-      await Promise.all([keys.reload(), endpoints.reload(), webhooks.reload()]);
+      await reloadIntegrations();
     } catch (cause) {
       setError(cause instanceof Error ? cause.message : 'Credential action failed');
     }
@@ -1965,7 +2647,7 @@ export function IntegrationsPage() {
       {keys.loading ? (
         <LoadingState />
       ) : keys.error ? (
-        <ErrorState error={keys.error} retry={keys.reload} />
+        <ErrorState error={keys.error} retry={() => void reloadIntegrations()} />
       ) : (
         <div className="table-panel">
           <table>
@@ -2017,10 +2699,10 @@ export function IntegrationsPage() {
         </div>
       )}
       <h2 className="section-title">Webhook endpoints</h2>
-      {endpoints.loading ? (
-        <LoadingState />
+      {keys.loading ? null : endpoints.loading ? (
+        <LoadingState label="Loading webhook endpoints" />
       ) : endpoints.error ? (
-        <ErrorState error={endpoints.error} retry={endpoints.reload} />
+        <ErrorState error={endpoints.error} retry={() => void reloadIntegrations()} />
       ) : !endpoints.data?.length ? (
         <EmptyState
           title="No webhook endpoints"
@@ -2077,10 +2759,10 @@ export function IntegrationsPage() {
         </div>
       )}
       <h2 className="section-title">Webhook deliveries</h2>
-      {webhooks.loading ? (
-        <LoadingState />
+      {keys.loading || endpoints.loading ? null : webhooks.loading ? (
+        <LoadingState label="Loading webhook deliveries" />
       ) : webhooks.error ? (
-        <ErrorState error={webhooks.error} retry={webhooks.reload} />
+        <ErrorState error={webhooks.error} retry={() => void reloadIntegrations()} />
       ) : (
         <div className="table-panel">
           <table>
@@ -2229,22 +2911,22 @@ export function PlatformAuditPage() {
       description="Privileged BAS actions with entity and request identifiers for control-plane correlation."
       emptyDescription="Audit events are recorded as operators and systems change BAS state."
       result={result}
-      headers={['Action', 'Entity', 'Entity ID', 'Request ID', 'Occurred']}
-      row={(item) => (
-        <>
-          <td>
-            <strong>{item.action}</strong>
-          </td>
-          <td>{item.entity}</td>
-          <td>
-            <code>{item.entityId?.slice(0, 12) ?? '—'}</code>
-          </td>
-          <td>
-            <code>{item.requestId?.slice(0, 12) ?? '—'}</code>
-          </td>
-          <td>{formatDate(item.createdAt)}</td>
-        </>
-      )}
+      columns={[
+        {
+          header: 'Action',
+          cell: (item) => <strong>{item.action}</strong>,
+        },
+        { header: 'Entity', cell: (item) => item.entity },
+        {
+          header: 'Entity ID',
+          cell: (item) => <code>{item.entityId?.slice(0, 12) ?? '—'}</code>,
+        },
+        {
+          header: 'Request ID',
+          cell: (item) => <code>{item.requestId?.slice(0, 12) ?? '—'}</code>,
+        },
+        { header: 'Occurred', cell: (item) => formatDate(item.createdAt) },
+      ]}
     />
   );
 }
@@ -2253,18 +2935,18 @@ function DataPage<T extends { id: string }>({
   title,
   description,
   result,
-  headers,
-  row,
+  columns,
   emptyTitle,
   emptyDescription,
+  pageSize,
 }: {
   title: string;
   description: string;
   result: ReturnType<typeof useAsync<T[]>>;
-  headers: string[];
-  row(value: T): React.ReactNode;
+  columns: DataTableColumn<T>[];
   emptyTitle?: string;
   emptyDescription?: string;
+  pageSize?: number;
 }) {
   return (
     <Page eyebrow="Business as a Service" title={title} description={description}>
@@ -2272,30 +2954,19 @@ function DataPage<T extends { id: string }>({
         <LoadingState />
       ) : result.error ? (
         <ErrorState error={result.error} retry={result.reload} />
-      ) : !result.data?.length ? (
-        <EmptyState
-          title={emptyTitle ?? `No ${title.toLowerCase()} yet`}
-          description={
-            emptyDescription ?? `When ${title.toLowerCase()} exist for your tenants, they will appear in this table.`
+      ) : (
+        <DataTable
+          ariaLabel={`${title} records`}
+          columns={columns}
+          rows={result.data ?? []}
+          rowKey={(value) => value.id}
+          pageSize={pageSize ?? 15}
+          emptyTitle={emptyTitle ?? `No ${title.toLowerCase()} yet`}
+          emptyDescription={
+            emptyDescription ??
+            `When ${title.toLowerCase()} exist for your tenants, they will appear in this table.`
           }
         />
-      ) : (
-        <div className="table-panel">
-          <table aria-label={`${title} records`}>
-            <thead>
-              <tr>
-                {headers.map((header) => (
-                  <th key={header}>{header}</th>
-                ))}
-              </tr>
-            </thead>
-            <tbody>
-              {result.data.map((value) => (
-                <tr key={value.id}>{row(value)}</tr>
-              ))}
-            </tbody>
-          </table>
-        </div>
       )}
     </Page>
   );

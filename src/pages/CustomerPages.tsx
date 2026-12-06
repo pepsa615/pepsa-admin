@@ -6,7 +6,8 @@ import { EmptyState, ErrorState, LoadingState, StatusBadge } from '../components
 import { api } from '../core/api.js';
 import { criticalRequestMessage, executeCriticalOperation } from '../core/criticalOperation.js';
 import { useAsync } from '../core/useAsync.js';
-import { AnalyticsCard, BarChart, DonutChart } from '../components/Analytics.js';
+import { AnalyticsCard } from '../components/Analytics.js';
+import { BreakdownPieChart, ComparisonBarChart } from '../components/Charts.js';
 import { ConfirmDialog } from '../components/ui.js';
 
 const PLATFORM = 'customer';
@@ -112,11 +113,35 @@ export function CustomerOverviewPage() {
           <article className="metric"><span>Orders</span><strong>{orders}</strong><small>Across visible customers</small></article>
         </div>
         <div className="analytics-grid">
-          <AnalyticsCard title="KYC distribution" description="Customer verification posture">
-            <DonutChart centerLabel="customers" centerValue={customers.length} data={Object.entries(kycCounts).map(([label, value]) => ({ label: label.replaceAll('_', ' '), value }))} />
-          </AnalyticsCard>
           <AnalyticsCard title="Account activity" description="Access and delivery volume">
-            <BarChart data={[{ label: 'Active accounts', value: active, color: '#355e4a' }, { label: 'Inactive accounts', value: customers.length - active }, { label: 'Orders', value: orders, color: '#d59b31' }]} />
+            <ComparisonBarChart
+              data={[
+                { label: 'Active accounts', value: active },
+                { label: 'Inactive accounts', value: customers.length - active },
+                { label: 'Orders', value: orders },
+              ]}
+            />
+          </AnalyticsCard>
+          <AnalyticsCard title="KYC distribution" description="Verification posture on visible customers">
+            {Object.keys(kycCounts).length ? (
+              <ComparisonBarChart
+                horizontal
+                data={Object.entries(kycCounts).map(([label, value]) => ({
+                  label: label.replaceAll('_', ' '),
+                  value,
+                }))}
+              />
+            ) : (
+              <p className="muted">No KYC states reported.</p>
+            )}
+          </AnalyticsCard>
+          <AnalyticsCard title="KYC mix" description="Secondary share by status">
+            <BreakdownPieChart
+              data={Object.entries(kycCounts).map(([label, value]) => ({
+                label: label.replaceAll('_', ' '),
+                value,
+              }))}
+            />
           </AnalyticsCard>
         </div>
       </>}
@@ -242,7 +267,7 @@ export function CustomerDetailPage() {
           : 'Customer status updated.',
       );
       setStatusDialogOpen(false);
-      if (outcome.status === 'executed') await detail.reload();
+      if (outcome.status === 'executed') await detail.reload({ soft: true });
     } catch (cause) {
       setStatusError(cause instanceof Error ? cause.message : 'Status change failed');
     }

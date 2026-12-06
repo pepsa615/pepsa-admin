@@ -1,12 +1,13 @@
 import { type FormEvent } from 'react';
-import { useLocation, useNavigate, useSearchParams } from 'react-router-dom';
+import { Link, useLocation, useNavigate, useParams, useSearchParams } from 'react-router-dom';
 import { Page } from '../components/Page.js';
 import { ErrorState, LoadingState, StatusBadge } from '../components/States.js';
 import { asRecords, scalar, type JsonRecord } from '../components/OpsUi.js';
 import { EmptyTable, Metric, SectionCard, TableToolbar } from '../components/ui.js';
 import { api } from '../core/api.js';
 import { useAsync } from '../core/useAsync.js';
-import { AnalyticsCard, BarChart, DonutChart } from '../components/Analytics.js';
+import { AnalyticsCard } from '../components/Analytics.js';
+import { BreakdownPieChart, ComparisonBarChart } from '../components/Charts.js';
 
 const PLATFORM = 'pepsa-payment';
 
@@ -34,7 +35,7 @@ export function PaymentFinanceOverviewPage() {
       {result.loading ? (
         <LoadingState />
       ) : result.error ? (
-        <ErrorState error={result.error} retry={() => void result.reload()} />
+        <ErrorState error={result.error} retry={() => void result.reload({ soft: true })} />
       ) : (
         <>
           {generatedAt !== '—' ? (
@@ -96,35 +97,37 @@ export function PaymentFinanceOverviewPage() {
               title="Financial exposure"
               description="Principal, pending, and settlement balances (NGN)"
             >
-              <BarChart
-                valueLabel={(amount) => `₦${amount.toLocaleString()}`}
+              <ComparisonBarChart
                 data={[
                   { label: 'Principal', value: numeric('principal_value') },
-                  { label: 'Pending', value: numeric('pending_exposure'), color: '#d59b31' },
+                  { label: 'Pending', value: numeric('pending_exposure') },
                   { label: 'Settlement pending', value: numeric('settlement_pending') },
-                  {
-                    label: 'Available',
-                    value: numeric('settlement_available'),
-                    color: '#355e4a',
-                  },
+                  { label: 'Available', value: numeric('settlement_available') },
                 ]}
               />
             </AnalyticsCard>
             <AnalyticsCard
-              title="Activity vs breaks"
-              description="Transaction volume compared with open reconciliation cases"
+              title="Throughput & controls"
+              description="Transaction volume and reconciliation workload"
             >
-              <DonutChart
-                centerLabel="transactions"
-                centerValue={numeric('transaction_count')}
+              <ComparisonBarChart
                 data={[
-                  {
-                    label: 'Transactions',
-                    value: numeric('transaction_count'),
-                    color: '#355e4a',
-                  },
+                  { label: 'Transactions', value: numeric('transaction_count') },
                   { label: 'Open breaks', value: numeric('open_reconciliation_cases') },
+                  { label: 'Transfer fees', value: numeric('transfer_fees') },
                 ]}
+              />
+            </AnalyticsCard>
+            <AnalyticsCard
+              title="Settlement mix"
+              description="Secondary breakdown of settlement-related balances"
+            >
+              <BreakdownPieChart
+                data={[
+                  { label: 'Pending exposure', value: numeric('pending_exposure') },
+                  { label: 'Settlement pending', value: numeric('settlement_pending') },
+                  { label: 'Available', value: numeric('settlement_available') },
+                ].filter((row) => row.value > 0)}
               />
             </AnalyticsCard>
           </div>
@@ -140,9 +143,19 @@ type DataPageProps = {
   operation: string;
   root?: string;
   columns: Array<[string, string[]]>;
+  linkColumn?: string;
+  linkTo?: (row: JsonRecord) => string | null;
 };
 
-function FinanceDataPage({ title, description, operation, root, columns }: DataPageProps) {
+function FinanceDataPage({
+  title,
+  description,
+  operation,
+  root,
+  columns,
+  linkColumn,
+  linkTo,
+}: DataPageProps) {
   const location = useLocation();
   const navigate = useNavigate();
   const [searchParams] = useSearchParams();
@@ -191,7 +204,7 @@ function FinanceDataPage({ title, description, operation, root, columns }: DataP
             ) : null
           }
         >
-          <form className="filter-bar" onSubmit={applyFilters}>
+          <form className="filter-bar filter-bar--actions" onSubmit={applyFilters}>
             <label>
               Search
               <input
@@ -212,15 +225,22 @@ function FinanceDataPage({ title, description, operation, root, columns }: DataP
                 />
               </label>
             ) : null}
-            <button className="button secondary" type="submit">
-              Apply
-            </button>
+            <div className="filter-actions">
+              <button className="button primary" type="submit">
+                Apply
+              </button>
+              {qDefault || statusDefault ? (
+                <button className="button secondary" type="button" onClick={clearFilters}>
+                  Clear
+                </button>
+              ) : null}
+            </div>
           </form>
         </TableToolbar>
         {result.loading ? (
           <LoadingState />
         ) : result.error ? (
-          <ErrorState error={result.error} retry={() => void result.reload()} />
+          <ErrorState error={result.error} retry={() => void result.reload({ soft: true })} />
         ) : (
           <table aria-label={title}>
             <thead>
@@ -245,15 +265,24 @@ function FinanceDataPage({ title, description, operation, root, columns }: DataP
                       ]) + index
                     }
                   >
-                    {columns.map(([label, keys]) => (
-                      <td key={label}>
-                        {label === 'Status' ? (
-                          <StatusBadge value={value(row, keys)} />
-                        ) : (
-                          value(row, keys)
-                        )}
-                      </td>
-                    ))}
+                    {columns.map(([label, keys]) => {
+                      const cell = value(row, keys);
+                      const href =
+                        linkColumn === label && linkTo ? linkTo(row) : null;
+                      return (
+                        <td key={label}>
+                          {label === 'Status' ? (
+                            <StatusBadge value={cell} />
+                          ) : href && cell !== '—' ? (
+                            <Link className="text-link" to={href}>
+                              {cell}
+                            </Link>
+                          ) : (
+                            cell
+                          )}
+                        </td>
+                      );
+                    })}
                   </tr>
                 ))
               ) : (
@@ -277,6 +306,11 @@ export const PaymentTransactionsPage = () => (
     description="Search masked payment transactions with references, fees, levy attribution, and status."
     operation="finance-transactions"
     root="data"
+    linkColumn="Reference"
+    linkTo={(row) => {
+      const id = value(row, ['transaction_id']);
+      return id !== '—' ? `/p/pepsa-payment/transactions/${id}` : null;
+    }}
     columns={[
       ['Reference', ['transaction_id']],
       ['Platform', ['platform_name']],
@@ -348,6 +382,7 @@ export const PaymentSettlementsPage = () => (
     operation="finance-settlements"
     columns={[
       ['Wallet', ['settlement_wallet_id']],
+      ['Tenant', ['platform_name']],
       ['Pending', ['pending_balance']],
       ['Available', ['settled_balance']],
       ['Created', ['created_at']],
@@ -355,16 +390,163 @@ export const PaymentSettlementsPage = () => (
   />
 );
 
+type TransactionDetail = JsonRecord & {
+  journals?: JsonRecord[];
+  related_transactions?: JsonRecord[];
+  levy_assessment?: JsonRecord | null;
+};
+
+export function PaymentTransactionDetailPage() {
+  const { transactionId = '' } = useParams();
+  const result = useAsync(
+    () =>
+      api.operation<TransactionDetail>(
+        PLATFORM,
+        'finance-transaction',
+        `?transactionId=${encodeURIComponent(transactionId)}`,
+      ),
+    [transactionId],
+  );
+  const tx = result.data;
+
+  return (
+    <Page
+      eyebrow="Pepsa Pay · Transaction"
+      title={tx ? `Transaction ${value(tx, ['transaction_id'])}` : 'Transaction details'}
+      description="Ledger movement, levy attribution, provider references, and related journal entries."
+    >
+      {result.loading ? (
+        <LoadingState />
+      ) : result.error ? (
+        <ErrorState error={result.error} retry={() => void result.reload()} />
+      ) : tx ? (
+        <>
+          <div className="customer-profile-actions" style={{ marginBottom: 'var(--space-4)' }}>
+            <Link className="button secondary" to="/p/pepsa-payment/transactions">
+              Back to transactions
+            </Link>
+          </div>
+          <div className="customer-stat-grid">
+            <Metric label="Principal" value={value(tx, ['amount'])} note={value(tx, ['type'])} />
+            <Metric label="Total debit" value={value(tx, ['total_debit'])} note="Principal, fee, and levy" />
+            <Metric label="Transfer fee" value={value(tx, ['transfer_fee'])} />
+            <Metric label="EMTL" value={value(tx, ['statutory_levy'])} />
+          </div>
+          <div className="detail-grid">
+            <SectionCard title="Movement" description="Status and routing metadata.">
+              <dl>
+                <dt>Status</dt>
+                <dd>
+                  <StatusBadge value={value(tx, ['status'])} />
+                </dd>
+                <dt>Platform</dt>
+                <dd>{value(tx, ['platform_name'])}</dd>
+                <dt>Direction</dt>
+                <dd>{value(tx, ['direction'])}</dd>
+                <dt>Scope</dt>
+                <dd>{value(tx, ['transfer_scope'])}</dd>
+                <dt>Created</dt>
+                <dd>{value(tx, ['created_at'])}</dd>
+                <dt>Executed</dt>
+                <dd>{value(tx, ['executed_at'])}</dd>
+                <dt>Narration</dt>
+                <dd>{value(tx, ['narration'])}</dd>
+              </dl>
+            </SectionCard>
+            <SectionCard title="Provider" description="Masked destination and provider references.">
+              <dl>
+                <dt>Provider reference</dt>
+                <dd>{value(tx, ['provider_reference'])}</dd>
+                <dt>Response code</dt>
+                <dd>{value(tx, ['provider_response_code'])}</dd>
+                <dt>Destination account</dt>
+                <dd>{value(tx, ['destination_account_number'])}</dd>
+                <dt>Destination bank</dt>
+                <dd>{value(tx, ['destination_bank_name'])}</dd>
+                <dt>Balance before</dt>
+                <dd>{value(tx, ['balance_before'])}</dd>
+                <dt>Balance after</dt>
+                <dd>{value(tx, ['balance_after'])}</dd>
+              </dl>
+            </SectionCard>
+          </div>
+          {Array.isArray(tx.journals) && tx.journals.length ? (
+            <div className="table-panel" style={{ marginTop: 'var(--space-4)' }}>
+              <TableToolbar summary={`${tx.journals.length} journal${tx.journals.length === 1 ? '' : 's'}`} />
+              <table aria-label="Transaction journals">
+                <thead>
+                  <tr>
+                    <th>Journal</th>
+                    <th>Type</th>
+                    <th>Reference</th>
+                    <th>Posted</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {(tx.journals as JsonRecord[]).map((journal) => (
+                    <tr key={value(journal, ['journal_id'])}>
+                      <td>{value(journal, ['journal_id'])}</td>
+                      <td>{value(journal, ['journal_type'])}</td>
+                      <td>{value(journal, ['reference'])}</td>
+                      <td>{value(journal, ['posted_at'])}</td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          ) : null}
+          {Array.isArray(tx.related_transactions) && tx.related_transactions.length ? (
+            <div className="table-panel" style={{ marginTop: 'var(--space-4)' }}>
+              <TableToolbar summary="Related transactions" />
+              <table aria-label="Related transactions">
+                <thead>
+                  <tr>
+                    <th>Transaction</th>
+                    <th>Type</th>
+                    <th>Status</th>
+                    <th>Amount</th>
+                    <th>Created</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {(tx.related_transactions as JsonRecord[]).map((related) => (
+                    <tr key={value(related, ['transaction_id'])}>
+                      <td>
+                        <Link
+                          className="text-link"
+                          to={`/p/pepsa-payment/transactions/${value(related, ['transaction_id'])}`}
+                        >
+                          {value(related, ['transaction_id'])}
+                        </Link>
+                      </td>
+                      <td>{value(related, ['type'])}</td>
+                      <td>
+                        <StatusBadge value={value(related, ['status'])} />
+                      </td>
+                      <td>{value(related, ['amount'])}</td>
+                      <td>{value(related, ['created_at'])}</td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          ) : null}
+        </>
+      ) : null}
+    </Page>
+  );
+}
+
 export const PaymentProviderEventsPage = () => (
   <FinanceDataPage
     title="Provider events"
     description="Sanitized provider webhook evidence, retry posture, and investigation references."
     operation="finance-provider-events"
     columns={[
-      ['Event', ['webhook_event_id']],
+      ['Event', ['webhook_id']],
       ['Type', ['event_type']],
       ['Reference', ['reference']],
-      ['Status', ['processing_status']],
+      ['Status', ['status']],
       ['Attempts', ['attempts']],
       ['Error', ['last_error_code']],
       ['Received', ['received_at']],

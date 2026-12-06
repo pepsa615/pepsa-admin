@@ -41,6 +41,37 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       })
       .finally(() => setLoading(false));
   }, []);
+
+  // Keep the session cookie and absolute TTL warm while the tab is open.
+  useEffect(() => {
+    if (!session) return;
+    const pingSession = () => {
+      void api
+        .keepAlive()
+        .catch((error) => {
+          if (error instanceof ApiError && error.status === 401) setSession(undefined);
+        });
+    };
+    const refreshSession = () => {
+      void api
+        .session()
+        .then(setSession)
+        .catch((error) => {
+          if (error instanceof ApiError && error.status === 401) setSession(undefined);
+        });
+    };
+    pingSession();
+    const timer = window.setInterval(pingSession, 4 * 60_000);
+    const onFocus = () => {
+      pingSession();
+      refreshSession();
+    };
+    window.addEventListener('focus', onFocus);
+    return () => {
+      window.clearInterval(timer);
+      window.removeEventListener('focus', onFocus);
+    };
+  }, [session?.user.id]);
   useEffect(() => {
     let active: Promise<void> | undefined;
     setStepUpHandler(() => {

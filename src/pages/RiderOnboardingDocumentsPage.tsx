@@ -105,7 +105,7 @@ export function RiderOnboardingDocumentsPage() {
           : 'Document saved and published to Rider onboarding.',
       );
       setConfirmSave(false);
-      await list.reload();
+      await list.reload({ soft: true });
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Failed to save document');
       throw err;

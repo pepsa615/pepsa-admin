@@ -257,6 +257,7 @@ export const api = {
   stepUp: (code: string) =>
     request<void>('/auth/step-up', { method: 'POST', body: JSON.stringify({ code }) }),
   session: () => request<Session>('/auth/session'),
+  keepAlive: () => request<void>('/auth/keepalive'),
   csrf: async () => {
     const data = await request<{ csrfToken: string }>('/auth/csrf');
     setCsrfToken(data.csrfToken);

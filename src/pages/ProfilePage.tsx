@@ -43,7 +43,7 @@ export function ProfilePage() {
     try {
       await api.revokeSession(selected.id, reason);
       setSelected(undefined);
-      await sessions.reload();
+      await sessions.reload({ soft: true });
     } catch (cause) {
       setError(cause instanceof Error ? cause.message : 'Revocation failed');
       throw cause;

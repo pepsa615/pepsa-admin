@@ -6,6 +6,7 @@ import { formatDate } from '../core/format.js';
 import { useAsync } from '../core/useAsync.js';
 import { useAuth } from '../app/AuthContext.js';
 import { StepUpDialog } from '../components/StepUpDialog.js';
+import { DataTable } from '../components/DataTable.js';
 import { ConfirmDialog, SectionCard, TableToolbar } from '../components/ui.js';
 
 export function AdministratorsPage() {
@@ -47,7 +48,7 @@ export function AdministratorsPage() {
       });
       setDevelopmentToken(invited.developmentToken ?? '');
       setInviting(false);
-      await administrators.reload();
+      await administrators.reload({ soft: true });
     } catch (cause) {
       setError(cause instanceof Error ? cause.message : 'Invitation failed');
     }
@@ -106,34 +107,48 @@ export function AdministratorsPage() {
           <TableToolbar
             summary={`${administrators.data.length} administrator${administrators.data.length === 1 ? '' : 's'}`}
           />
-          <table aria-label="Administrator directory">
-            <thead>
-              <tr>
-                <th>Name</th>
-                <th>Status</th>
-                <th>Platform access</th>
-                <th>Roles</th>
-                <th>Last sign-in</th>
-                <th />
-              </tr>
-            </thead>
-            <tbody>
-              {administrators.data.map((admin) => (
-                <tr key={admin.id}>
-                  <td>
+          <DataTable
+            ariaLabel="Administrator directory"
+            rows={administrators.data}
+            rowKey={(admin) => admin.id}
+            columns={[
+              {
+                header: 'Name',
+                cell: (admin) => (
+                  <>
                     <strong>{admin.name}</strong>
                     <small>{admin.email}</small>
-                  </td>
-                  <td>
+                  </>
+                ),
+              },
+              {
+                header: 'Status',
+                cell: (admin) => (
+                  <>
                     <StatusBadge value={admin.status} />
                     <small>MFA {admin.mfaStatus.toLowerCase()}</small>
-                  </td>
-                  <td>
-                    {admin.memberships.map(({ platform }) => platform.name).join(', ') || 'None'}
-                  </td>
-                  <td>{admin.assignments.map(({ role }) => role.name).join(', ') || 'None'}</td>
-                  <td>{formatDate(admin.lastLoginAt)}</td>
-                  <td>
+                  </>
+                ),
+              },
+              {
+                header: 'Platform access',
+                cell: (admin) =>
+                  admin.memberships.map(({ platform }) => platform.name).join(', ') || 'None',
+              },
+              {
+                header: 'Roles',
+                cell: (admin) =>
+                  admin.assignments.map(({ role }) => role.name).join(', ') || 'None',
+              },
+              {
+                header: 'Last sign-in',
+                cell: (admin) => formatDate(admin.lastLoginAt),
+              },
+              {
+                header: '',
+                key: 'actions',
+                cell: (admin) => (
+                  <>
                     {admin.mfaStatus !== 'ENABLED' &&
                       !admin.lastLoginAt &&
                       auth.can('admin.users.manage') && (
@@ -150,11 +165,11 @@ export function AdministratorsPage() {
                         Manage
                       </button>
                     )}
-                  </td>
-                </tr>
-              ))}
-            </tbody>
-          </table>
+                  </>
+                ),
+              },
+            ]}
+          />
         </div>
       )}
       {inviting && (
@@ -206,7 +221,7 @@ export function AdministratorsPage() {
           close={() => setManaging(undefined)}
           completed={async () => {
             setManaging(undefined);
-            await administrators.reload();
+            await administrators.reload({ soft: true });
           }}
         />
       )}
@@ -302,7 +317,7 @@ function ManageAccessDialog({
         expiresAt: new Date(Date.now() + 30 * 60_000).toISOString(),
       });
       setApprovalNotice('Approval requested. Another administrator must approve it.');
-      await approvals.reload();
+      await approvals.reload({ soft: true });
     } catch (cause) {
       setError(cause instanceof Error ? cause.message : 'Could not request approval');
     }

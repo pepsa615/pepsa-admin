@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useMemo, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { useAuth } from '../app/AuthContext.js';
 import {
@@ -20,9 +20,23 @@ import { api } from '../core/api.js';
 import { criticalRequestMessage, executeCriticalOperation } from '../core/criticalOperation.js';
 import { formatDate } from '../core/format.js';
 import { useAsync } from '../core/useAsync.js';
-import { AnalyticsCard, BarChart, DonutChart } from '../components/Analytics.js';
+import { ComparisonBarChart } from '../components/Charts.js';
+import { AnalyticsCard } from '../components/Analytics.js';
 
 const PLATFORM = 'pepsa-order';
+const RIDER_PLATFORM = 'rider';
+
+function paginatedTotal(value: unknown, rowCount: number): number {
+  if (value && typeof value === 'object') {
+    const total = Number((value as JsonRecord).total);
+    if (Number.isFinite(total) && total >= 0) return total;
+  }
+  return rowCount;
+}
+
+function riderOfferId(rider: JsonRecord): string {
+  return String(rider.riderId ?? rider.id ?? '');
+}
 
 const MOBILITY_TYPES = [
   'MOTORCYCLE',
@@ -124,9 +138,10 @@ export function OrderOverviewPage() {
   const tasks = useAsync(() => api.operation<unknown>(PLATFORM, 'dispatch-tasks'), []);
   const loading = health.loading || pool.loading || tasks.loading;
   const error = health.error || pool.error || tasks.error;
-  const poolCount = asRecords(pool.data).length;
-  const taskCount = asRecords(tasks.data).length;
+  const poolRows = asRecords(pool.data);
   const taskRows = asRecords(tasks.data);
+  const poolCount = paginatedTotal(pool.data, poolRows.length);
+  const taskCount = paginatedTotal(tasks.data, taskRows.length);
   const fleetStatus = scalar(health.data?.status ?? health.data?.state ?? 'ok');
   const taskStatuses = taskRows.reduce<Record<string, number>>((counts, row) => {
     const status = String(row.status ?? row.state ?? 'UNKNOWN').replaceAll('_', ' ');
@@ -146,9 +161,9 @@ export function OrderOverviewPage() {
         <ErrorState
           error={error}
           retry={() => {
-            void health.reload();
-            void pool.reload();
-            void tasks.reload();
+            void health.reload({ soft: true });
+            void pool.reload({ soft: true });
+            void tasks.reload({ soft: true });
           }}
         />
       ) : (
@@ -172,21 +187,19 @@ export function OrderOverviewPage() {
               description="Distribution of statuses on loaded dispatch tasks"
             >
               {taskChartData.length ? (
-                <BarChart data={taskChartData} />
+                <ComparisonBarChart data={taskChartData} horizontal />
               ) : (
                 <p className="muted">No dispatch tasks loaded.</p>
               )}
             </AnalyticsCard>
             <AnalyticsCard
-              title="Queue split"
+              title="Queue volume"
               description="Processing pool vs dispatch workload (row counts)"
             >
-              <DonutChart
-                centerLabel="rows"
-                centerValue={poolCount + taskCount}
+              <ComparisonBarChart
                 data={[
                   { label: 'Processing pool', value: poolCount },
-                  { label: 'Dispatch tasks', value: taskCount, color: '#355e4a' },
+                  { label: 'Dispatch tasks', value: taskCount },
                 ]}
               />
             </AnalyticsCard>
@@ -617,7 +630,7 @@ export function OrderPartnersPage() {
               setPartnerApiId('');
               setPartnerName('');
               setMessage('Partner create submitted.');
-              await partners.reload();
+              await partners.reload({ soft: true });
             } catch (cause) {
               setError(cause instanceof Error ? cause.message : 'Create failed');
             }
@@ -659,7 +672,7 @@ export function OrderPartnersPage() {
               });
               setModal(undefined);
               setMessage('Partner update submitted.');
-              await Promise.all([partners.reload(), detail.reload()]);
+              await Promise.all([partners.reload({ soft: true }), detail.reload({ soft: true })]);
             } catch (cause) {
               setError(cause instanceof Error ? cause.message : 'Update failed');
             }
@@ -683,7 +696,7 @@ export function OrderPartnersPage() {
               setModal(undefined);
               setSubId('');
               setMessage('Partner user submitted.');
-              await detail.reload();
+              await detail.reload({ soft: true });
             } catch (cause) {
               setError(cause instanceof Error ? cause.message : 'Add user failed');
             }
@@ -768,7 +781,7 @@ export function OrderPartnersPage() {
               });
               setModal(undefined);
               setMessage('Cost profile authorization submitted.');
-              await detail.reload();
+              await detail.reload({ soft: true });
             } catch (cause) {
               setError(cause instanceof Error ? cause.message : 'Authorize failed');
             }
@@ -814,7 +827,7 @@ export function OrderPartnersPage() {
               if (typeof token === 'string' && token) setOneTimeToken(token);
               setModal(undefined);
               setMessage('Credential issue submitted.');
-              await detail.reload();
+              await detail.reload({ soft: true });
             } catch (cause) {
               setError(cause instanceof Error ? cause.message : 'Issue failed');
             }
@@ -845,7 +858,7 @@ export function OrderPartnersPage() {
               }
               setModal(undefined);
               setMessage('Credential revoke submitted.');
-              await detail.reload();
+              await detail.reload({ soft: true });
             } catch (cause) {
               setError(cause instanceof Error ? cause.message : 'Revoke failed');
             }
@@ -1014,7 +1027,7 @@ export function OrderFleetPage() {
             try {
               await api.mutate(PLATFORM, 'fleet-refresh', reason, {});
               setRefreshOpen(false);
-              await Promise.all([health.reload(), riders.reload()]);
+              await Promise.all([health.reload({ soft: true }), riders.reload({ soft: true })]);
             } catch (cause) {
               setError(cause instanceof Error ? cause.message : 'Refresh failed');
             }
@@ -1036,6 +1049,7 @@ export function OrderProcessingPage() {
   const [manualShipmentIds, setManualShipmentIds] = useState('');
   const [error, setError] = useState('');
   const rows = asRecords(pool.data);
+  const poolTotal = paginatedTotal(pool.data, rows.length);
   const assignmentRows = asRecords(detail?.assignments ?? detail?.batches);
   return (
     <Page
@@ -1069,30 +1083,47 @@ export function OrderProcessingPage() {
       ) : !rows.length ? (
         <EmptyState title="Empty pool" description="No processing pool rows in this environment." />
       ) : (
-        <div className="table-panel">
-          <table aria-label="Processing pool">
-            <thead>
-              <tr>
-                <th>ID</th>
-                <th>Status</th>
-                <th>Details</th>
-              </tr>
-            </thead>
-            <tbody>
-              {rows.map((row, index) => (
-                <tr key={String(row.id ?? index)}>
-                  <td>
-                    <code>{scalar(row.id ?? row.runId ?? row.batchId)}</code>
-                  </td>
-                  <td>
-                    <StatusBadge value={String(row.status ?? 'UNKNOWN')} />
-                  </td>
-                  <td>{scalar(row.summary ?? row.type ?? row.partnerId)}</td>
+        <>
+          {poolTotal > rows.length ? (
+            <p className="muted">
+              Showing {rows.length} of {poolTotal} processing-pool shipments on this page.
+            </p>
+          ) : null}
+          <div className="table-panel">
+            <table aria-label="Processing pool">
+              <thead>
+                <tr>
+                  <th>Shipment</th>
+                  <th>Reference</th>
+                  <th>Status</th>
+                  <th>Eligible</th>
+                  <th>Timing</th>
+                  <th>State</th>
+                  <th>Hold</th>
+                  <th>Next action</th>
                 </tr>
-              ))}
-            </tbody>
-          </table>
-        </div>
+              </thead>
+              <tbody>
+                {rows.map((row, index) => (
+                  <tr key={String(row.shipmentId ?? index)}>
+                    <td>
+                      <code>{scalar(row.shipmentId)}</code>
+                    </td>
+                    <td>{scalar(row.externalReference)}</td>
+                    <td>
+                      <StatusBadge value={String(row.status ?? 'UNKNOWN')} />
+                    </td>
+                    <td>{formatMaybeDate(row.eligibleAt)}</td>
+                    <td>{scalar(row.timing)}</td>
+                    <td>{scalar(row.state)}</td>
+                    <td>{scalar(row.holdCode)}</td>
+                    <td>{scalar(row.nextAction)}</td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        </>
       )}
       <h2 className="section-title">Inspect</h2>
       <div className="filter-bar">
@@ -1217,7 +1248,7 @@ export function OrderProcessingPage() {
                   : {};
               await api.mutate(PLATFORM, operation, reason, payload);
               setAction(undefined);
-              await pool.reload();
+              await pool.reload({ soft: true });
             } catch (cause) {
               setError(cause instanceof Error ? cause.message : 'Run failed');
             }
@@ -1256,13 +1287,74 @@ export function OrderDispatchPage() {
   const tasks = useAsync(() => api.operation<unknown>(PLATFORM, 'dispatch-tasks'), []);
   const [selectedTaskId, setSelectedTaskId] = useState('');
   const [riderId, setRiderId] = useState('');
+  const [riderSearch, setRiderSearch] = useState('');
   const [refundId, setRefundId] = useState('');
   const [detail, setDetail] = useState<JsonRecord>();
+  const [taskModalOpen, setTaskModalOpen] = useState(false);
+  const [detailLoading, setDetailLoading] = useState(false);
   const [offerOpen, setOfferOpen] = useState(false);
   const [refundOpen, setRefundOpen] = useState(false);
   const [stepUp, setStepUp] = useState(false);
   const [error, setError] = useState('');
   const rows = asRecords(tasks.data);
+  const canUseRiderDirectory = auth.can('rider.applications.read');
+  const riderDirectory = useAsync(
+    () => {
+      if (!taskModalOpen || !canUseRiderDirectory) return Promise.resolve(undefined);
+      const query = riderSearch.trim();
+      const search = query ? `&search=${encodeURIComponent(query)}` : '';
+      return api.operation<unknown>(RIDER_PLATFORM, 'riders-list', `?page=1&pageSize=25${search}`);
+    },
+    [taskModalOpen, canUseRiderDirectory, riderSearch],
+  );
+  const fleetRiders = useAsync(
+    () =>
+      taskModalOpen && !canUseRiderDirectory
+        ? api.operation<unknown>(PLATFORM, 'fleet-riders')
+        : Promise.resolve(undefined),
+    [taskModalOpen, canUseRiderDirectory],
+  );
+  const riderCandidates = useMemo(() => {
+    if (canUseRiderDirectory) return asRecords(riderDirectory.data);
+    const fleet = asRecords(fleetRiders.data);
+    const query = riderSearch.trim().toLowerCase();
+    if (!query) return fleet;
+    return fleet.filter((rider) => {
+      const haystack = [
+        rider.name,
+        rider.phone,
+        rider.firstName,
+        rider.lastName,
+        rider.riderId,
+        rider.id,
+        rider.vendorName,
+        rider.vendorId,
+        rider.mobilityType,
+      ]
+        .map((value) => String(value ?? '').toLowerCase())
+        .join(' ');
+      return haystack.includes(query);
+    });
+  }, [canUseRiderDirectory, riderDirectory.data, fleetRiders.data, riderSearch]);
+
+  const openTask = (taskId: string) => {
+    setSelectedTaskId(taskId);
+    setRiderId('');
+    setRiderSearch('');
+    setError('');
+    setDetail(undefined);
+    setTaskModalOpen(true);
+    setDetailLoading(true);
+    void api
+      .operation<JsonRecord>(PLATFORM, 'dispatch-task-get', `?${new URLSearchParams({ taskId })}`)
+      .then((loaded) => {
+        setDetail(loaded);
+        setRiderId(String(loaded.assignedRider ?? loaded.riderId ?? loaded.assignedRiderId ?? ''));
+      })
+      .catch((cause) => setError(cause instanceof Error ? cause.message : 'Load failed'))
+      .finally(() => setDetailLoading(false));
+  };
+
   return (
     <Page
       eyebrow="Pepsa Order"
@@ -1307,38 +1399,24 @@ export function OrderDispatchPage() {
                     <td>
                       <StatusBadge value={String(task.status ?? 'UNKNOWN')} />
                     </td>
-                    <td>{scalar(task.shipmentId ?? task.orderId)}</td>
+                    <td>{scalar(task.reference ?? task.shipmentId ?? task.orderId)}</td>
                     <td>
-                      <button
-                        className="text-link"
-                        onClick={() => {
-                          setSelectedTaskId(taskId);
-                          void api
-                            .operation<JsonRecord>(
-                              PLATFORM,
-                              'dispatch-task-get',
-                              `?${new URLSearchParams({ taskId })}`,
-                            )
-                            .then(setDetail)
-                            .catch((cause) =>
-                              setError(cause instanceof Error ? cause.message : 'Load failed'),
-                            );
-                        }}
-                      >
-                        Open
-                      </button>
-                      {auth.can('order.dispatch.write') ? (
-                        <button
-                          className="text-link"
-                          onClick={() => {
-                            setSelectedTaskId(taskId);
-                            setError('');
-                            setOfferOpen(true);
-                          }}
-                        >
-                          Offer / reassign
+                      <div className="inline-actions">
+                        <button className="text-link" type="button" onClick={() => openTask(taskId)}>
+                          Open
                         </button>
-                      ) : null}
+                        {auth.can('order.dispatch.write') ? (
+                          <button
+                            className="text-link"
+                            type="button"
+                            onClick={() => {
+                              openTask(taskId);
+                            }}
+                          >
+                            Reassign
+                          </button>
+                        ) : null}
+                      </div>
                     </td>
                   </tr>
                 );
@@ -1347,19 +1425,141 @@ export function OrderDispatchPage() {
           </table>
         </div>
       )}
-      {detail ? (
-        <DetailPanel
-          title={`Task ${selectedTaskId || ''}`}
-          entries={[
-            { label: 'Status', value: <StatusBadge value={String(detail.status ?? '—')} /> },
-            { label: 'Shipment', value: scalar(detail.shipmentId ?? detail.orderId) },
-            { label: 'Rider', value: scalar(detail.riderId ?? detail.assignedRiderId) },
-            { label: 'Partner', value: scalar(detail.partnerId) },
-            { label: 'Updated', value: formatMaybeDate(detail.updatedAt ?? detail.createdAt) },
-          ]}
-        />
+      {taskModalOpen ? (
+        <div className="modal-backdrop" role="presentation">
+          <div className="modal modal-wide" role="dialog" aria-modal="true" aria-label="Dispatch task detail">
+            <header>
+              <div>
+                <p className="eyebrow">Dispatch task</p>
+                <h2>
+                  <code>{selectedTaskId}</code>
+                </h2>
+              </div>
+              <button
+                type="button"
+                className="icon-control"
+                onClick={() => {
+                  setTaskModalOpen(false);
+                  setOfferOpen(false);
+                }}
+              >
+                ×
+              </button>
+            </header>
+            {error ? <p className="form-error">{error}</p> : null}
+            {detailLoading ? (
+              <LoadingState />
+            ) : detail ? (
+              <>
+                <DetailPanel
+                  entries={[
+                    {
+                      label: 'Status',
+                      value: <StatusBadge value={String(detail.status ?? '—')} />,
+                    },
+                    { label: 'Reference', value: scalar(detail.reference ?? detail.shipmentId) },
+                    {
+                      label: 'Assigned rider',
+                      value: scalar(detail.assignedRider ?? detail.riderId ?? detail.assignedRiderId),
+                    },
+                    { label: 'Batch', value: scalar(detail.batchId) },
+                    { label: 'Assignment mode', value: scalar(detail.assignmentMode) },
+                    { label: 'Customer charge', value: scalar(detail.customerCharge) },
+                  ]}
+                />
+                {auth.can('order.dispatch.write') ? (
+                  <section className="review-section">
+                    <h3>Reassign rider</h3>
+                    <p className="muted">
+                      Search fleet riders by name or phone
+                      {canUseRiderDirectory ? '' : ' (fleet snapshot; rider directory permission unlocks name/phone search)'}.
+                    </p>
+                    <div className="filter-bar">
+                      <label className="search-control">
+                        Search riders
+                        <input
+                          aria-label="Search riders by name or phone"
+                          value={riderSearch}
+                          onChange={(event) => setRiderSearch(event.target.value)}
+                          placeholder="Name or phone"
+                        />
+                      </label>
+                    </div>
+                    {riderDirectory.loading || fleetRiders.loading ? (
+                      <LoadingState />
+                    ) : riderDirectory.error ? (
+                      <ErrorState error={riderDirectory.error} retry={riderDirectory.reload} />
+                    ) : fleetRiders.error ? (
+                      <ErrorState error={fleetRiders.error} retry={fleetRiders.reload} />
+                    ) : !riderCandidates.length ? (
+                      <EmptyState title="No riders" description="Try a different search." />
+                    ) : (
+                      <div className="table-panel">
+                        <table aria-label="Eligible riders">
+                          <thead>
+                            <tr>
+                              <th>Name</th>
+                              <th>Phone</th>
+                              <th>Vendor / mobility</th>
+                              <th />
+                            </tr>
+                          </thead>
+                          <tbody>
+                            {riderCandidates.map((rider, index) => {
+                              const id = riderOfferId(rider);
+                              const selected = riderId === id;
+                              const vendorName =
+                                rider.vendor && typeof rider.vendor === 'object'
+                                  ? pickString(rider.vendor as JsonRecord, 'name')
+                                  : undefined;
+                              return (
+                                <tr key={id || String(index)}>
+                                  <td>{scalar(rider.name ?? rider.riderId ?? rider.id)}</td>
+                                  <td>{scalar(rider.phone)}</td>
+                                  <td>
+                                    {scalar(vendorName ?? rider.vendorName ?? rider.vendorId)}
+                                    {rider.mobilityType ? ` · ${scalar(rider.mobilityType)}` : ''}
+                                  </td>
+                                  <td>
+                                    <button
+                                      className={selected ? 'button primary' : 'button secondary'}
+                                      type="button"
+                                      disabled={!id}
+                                      onClick={() => setRiderId(id)}
+                                    >
+                                      {selected ? 'Selected' : 'Select'}
+                                    </button>
+                                  </td>
+                                </tr>
+                              );
+                            })}
+                          </tbody>
+                        </table>
+                      </div>
+                    )}
+                    <footer className="inline-actions" style={{ marginTop: 16 }}>
+                      <button
+                        className="button primary"
+                        type="button"
+                        disabled={!riderId.trim()}
+                        onClick={() => {
+                          setError('');
+                          setOfferOpen(true);
+                        }}
+                      >
+                        Create offer
+                      </button>
+                    </footer>
+                  </section>
+                ) : null}
+              </>
+            ) : (
+              <EmptyState title="Task unavailable" description="Could not load dispatch task detail." />
+            )}
+          </div>
+        </div>
       ) : null}
-      {error ? <p className="form-error">{error}</p> : null}
+      {error && !taskModalOpen ? <p className="form-error">{error}</p> : null}
       <h2 className="section-title">Refund retry</h2>
       <div className="filter-bar">
         <label>
@@ -1393,8 +1593,10 @@ export function OrderDispatchPage() {
                 riderId: riderId.trim(),
               });
               setOfferOpen(false);
+              setTaskModalOpen(false);
               setRiderId('');
-              await tasks.reload();
+              setRiderSearch('');
+              await tasks.reload({ soft: true });
             } catch (cause) {
               setError(cause instanceof Error ? cause.message : 'Offer failed');
             }
@@ -1554,7 +1756,7 @@ export function OrderPoliciesPage() {
               }
               setPublishOpen(false);
               setMessage('Policy publish submitted.');
-              await active.reload();
+              await active.reload({ soft: true });
             } catch (cause) {
               setError(cause instanceof Error ? cause.message : 'Publish failed');
             }
@@ -1912,20 +2114,22 @@ export function OrderIntegrationsPage() {
                     </td>
                     <td>
                       {auth.can('order.integrations.write') ? (
-                        <>
+                        <div className="inline-actions">
                           <button
                             className="text-link"
+                            type="button"
                             onClick={() => setAction({ operation: 'integrations-disable', id })}
                           >
                             Disable
                           </button>
                           <button
                             className="text-link danger-link"
+                            type="button"
                             onClick={() => setAction({ operation: 'integrations-rotate', id })}
                           >
                             Rotate
                           </button>
-                        </>
+                        </div>
                       ) : null}
                     </td>
                   </tr>
@@ -1978,7 +2182,7 @@ export function OrderIntegrationsPage() {
                 await api.mutate(PLATFORM, action.operation, reason, payload);
               }
               setAction(undefined);
-              await list.reload();
+              await list.reload({ soft: true });
             } catch (cause) {
               setError(cause instanceof Error ? cause.message : 'Mutation failed');
             }

@@ -18,7 +18,7 @@ interface Operation {
 export function OperationsPage() {
   const operations = useAsync(() => api.operations() as Promise<Operation[]>, []);
   useEffect(() => {
-    const timer = window.setInterval(() => void operations.reload(), 5_000);
+    const timer = window.setInterval(() => void operations.reload({ soft: true }), 5_000);
     return () => window.clearInterval(timer);
   }, [operations.reload]);
 

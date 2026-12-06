@@ -9,7 +9,8 @@ import { ConfirmDialog, Metric, SectionCard } from '../components/ui.js';
 import { api } from '../core/api.js';
 import { criticalRequestMessage, executeCriticalOperation } from '../core/criticalOperation.js';
 import { useAsync } from '../core/useAsync.js';
-import { AnalyticsCard, BarChart, DonutChart } from '../components/Analytics.js';
+import { AnalyticsCard } from '../components/Analytics.js';
+import { BreakdownPieChart, ComparisonBarChart } from '../components/Charts.js';
 
 const PLATFORM = 'rider';
 
@@ -168,7 +169,7 @@ export function RidersDirectoryPage() {
         <LoadingState />
       ) : list.error ? (
         <ErrorState error={list.error} retry={list.reload} />
-      ) : !list.data?.items.length ? (
+      ) : !list.data?.items?.length ? (
         <EmptyState
           title={search.trim() ? 'No riders match your search' : 'No riders yet'}
           description={
@@ -318,9 +319,7 @@ export function RiderDetailPage() {
       </div>
       <div className="analytics-grid">
         <AnalyticsCard title="Delivery performance" description="Recent assignment outcomes">
-          <DonutChart
-            centerLabel="orders"
-            centerValue={rider.performance.totalAssignments}
+          <ComparisonBarChart
             data={[
               { label: 'Completed', value: rider.performance.completed },
               { label: 'Active', value: rider.performance.active },
@@ -336,13 +335,21 @@ export function RiderDetailPage() {
             ]}
           />
         </AnalyticsCard>
-        <AnalyticsCard title="Fleet readiness" description="Vehicle and operational status">
-          <BarChart
+        <AnalyticsCard title="Assignment mix" description="Secondary outcome breakdown">
+          <BreakdownPieChart
             data={[
-              { label: 'Completed orders', value: rider.performance.completed },
-              { label: 'Active orders', value: rider.performance.active },
-              { label: 'Capacity', value: rider.capacityOverride ?? 1 },
-            ]}
+              { label: 'Completed', value: rider.performance.completed },
+              { label: 'Active', value: rider.performance.active },
+              {
+                label: 'Other',
+                value: Math.max(
+                  0,
+                  rider.performance.totalAssignments -
+                    rider.performance.completed -
+                    rider.performance.active,
+                ),
+              },
+            ].filter((row) => row.value > 0)}
           />
         </AnalyticsCard>
       </div>
@@ -475,8 +482,8 @@ export function RiderOverviewPage() {
         <ErrorState
           error={error}
           retry={() => {
-            void applications.reload();
-            void provisioning.reload();
+            void applications.reload({ soft: true });
+            void provisioning.reload({ soft: true });
           }}
         />
       ) : (
@@ -496,23 +503,34 @@ export function RiderOverviewPage() {
             <Metric label="Failed jobs" value={failedJobs} note="Need operator attention" />
           </div>
           <div className="analytics-grid">
-            <AnalyticsCard title="Application pipeline" description="Current intake states">
-              <DonutChart
-                centerLabel="applications"
-                centerValue={applicationRows.length}
+            <AnalyticsCard title="Provisioning workload" description="Wallet job posture">
+              <ComparisonBarChart
+                data={[
+                  { label: 'Total jobs', value: provisioningRows.length },
+                  { label: 'Pending', value: pendingJobs },
+                  { label: 'Failed', value: failedJobs },
+                ]}
+              />
+            </AnalyticsCard>
+            <AnalyticsCard title="Application pipeline" description="Intake states on loaded applications">
+              {Object.keys(applicationCounts).length ? (
+                <ComparisonBarChart
+                  horizontal
+                  data={Object.entries(applicationCounts).map(([label, value]) => ({
+                    label: label.replaceAll('_', ' '),
+                    value,
+                  }))}
+                />
+              ) : (
+                <p className="muted">No applications loaded.</p>
+              )}
+            </AnalyticsCard>
+            <AnalyticsCard title="Application mix" description="Secondary status share">
+              <BreakdownPieChart
                 data={Object.entries(applicationCounts).map(([label, value]) => ({
                   label: label.replaceAll('_', ' '),
                   value,
                 }))}
-              />
-            </AnalyticsCard>
-            <AnalyticsCard title="Provisioning workload" description="Wallet job posture">
-              <BarChart
-                data={[
-                  { label: 'Total jobs', value: provisioningRows.length },
-                  { label: 'Pending', value: pendingJobs, color: '#d59b31' },
-                  { label: 'Failed', value: failedJobs, color: '#9d0208' },
-                ]}
               />
             </AnalyticsCard>
           </div>
@@ -576,7 +594,7 @@ export function RiderWalletProvisioningPage() {
         ? criticalRequestMessage('wallet-provisioning-reconcile')
         : 'Wallet reconciliation completed.',
     );
-    if (outcome.status === 'executed') await list.reload();
+    if (outcome.status === 'executed') await list.reload({ soft: true });
   };
 
   return (
@@ -681,7 +699,7 @@ export function RiderInsuranceClaimsPage() {
         ? criticalRequestMessage('insurance-claim-review')
         : 'Claim review completed. No payout was initiated.',
     );
-    if (outcome.status === 'executed') await list.reload();
+    if (outcome.status === 'executed') await list.reload({ soft: true });
   };
 
   return (
@@ -889,7 +907,7 @@ export function RiderApplicationDetailPage() {
       actorId: auth.session?.user.id,
     });
     setMessage('Application review saved.');
-    await detail.reload();
+    await detail.reload({ soft: true });
   };
 
   return (

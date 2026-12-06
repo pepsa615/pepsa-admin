@@ -6,13 +6,16 @@ import { AdministratorsPage } from '../pages/AdministratorsPage.js';
 import { AuditPage } from '../pages/AuditPage.js';
 import {
   BasOverviewPage,
+  BusinessDetailPage,
   BusinessesPage,
   FinancePage,
   IntegrationsPage,
   InvoicesPage,
+  OrderDetailPage,
   OrdersPage,
   PlatformAuditPage,
   PricingPage,
+  TransactionDetailPage,
   TransactionsPage,
 } from '../pages/BasPages.js';
 import {
@@ -35,7 +38,7 @@ import {
 import {
   PaymentFinanceOverviewPage, PaymentLedgerPage, PaymentLeviesPage,
   PaymentProviderEventsPage, PaymentReconciliationPage, PaymentSettlementsPage,
-  PaymentTransactionsPage,
+  PaymentTransactionDetailPage, PaymentTransactionsPage,
 } from '../pages/PaymentFinancePages.js';
 import { LoginPage } from '../pages/LoginPage.js';
 import { OperationsPage } from '../pages/OperationsPage.js';
@@ -174,10 +177,26 @@ export function App() {
             }
           />
           <Route
+            path="p/business-as-a-service/businesses/:businessId"
+            element={
+              <PermissionRoute permission="bas.businesses.read">
+                <BusinessDetailPage />
+              </PermissionRoute>
+            }
+          />
+          <Route
             path="p/business-as-a-service/orders"
             element={
               <PermissionRoute permission="bas.orders.read">
                 <OrdersPage />
+              </PermissionRoute>
+            }
+          />
+          <Route
+            path="p/business-as-a-service/orders/:orderId"
+            element={
+              <PermissionRoute permission="bas.orders.read">
+                <OrderDetailPage />
               </PermissionRoute>
             }
           />
@@ -202,6 +221,14 @@ export function App() {
             element={
               <PermissionRoute permission="bas.transactions.read">
                 <TransactionsPage />
+              </PermissionRoute>
+            }
+          />
+          <Route
+            path="p/business-as-a-service/transactions/:transactionId"
+            element={
+              <PermissionRoute permission="bas.transactions.read">
+                <TransactionDetailPage />
               </PermissionRoute>
             }
           />
@@ -307,6 +334,7 @@ export function App() {
           <Route path="p/customer/customers" element={<PermissionRoute permission="customer.customers.read"><CustomerDirectoryPage /></PermissionRoute>} />
           <Route path="p/customer/customers/:userId" element={<PermissionRoute permission="customer.customers.read"><CustomerDetailPage /></PermissionRoute>} />
           <Route path="p/pepsa-payment/transactions" element={<PermissionRoute permission="payment.transactions.read"><PaymentTransactionsPage /></PermissionRoute>} />
+          <Route path="p/pepsa-payment/transactions/:transactionId" element={<PermissionRoute permission="payment.transactions.read"><PaymentTransactionDetailPage /></PermissionRoute>} />
           <Route path="p/pepsa-payment/ledger" element={<PermissionRoute permission="payment.ledger.read"><PaymentLedgerPage /></PermissionRoute>} />
           <Route path="p/pepsa-payment/levies" element={<PermissionRoute permission="payment.levies.read"><PaymentLeviesPage /></PermissionRoute>} />
           <Route path="p/pepsa-payment/reconciliation" element={<PermissionRoute permission="payment.reconciliation.read"><PaymentReconciliationPage /></PermissionRoute>} />

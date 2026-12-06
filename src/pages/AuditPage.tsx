@@ -1,5 +1,6 @@
 import { Page } from '../components/Page.js';
 import { ErrorState, LoadingState, StatusBadge } from '../components/States.js';
+import { DataTable } from '../components/DataTable.js';
 import { EmptyTable, TableToolbar } from '../components/ui.js';
 import { api } from '../core/api.js';
 import { formatDate, titleCase } from '../core/format.js';
@@ -92,7 +93,7 @@ export function AuditPage() {
         </p>
       ) : null}
 
-      <div className="table-panel">
+      <div className="table-panel table-panel--toolbar">
         <TableToolbar
           summary={
             audit.loading
@@ -111,7 +112,7 @@ export function AuditPage() {
             ) : null
           }
         >
-          <form className="filter-bar" onSubmit={applyFilters}>
+          <form className="filter-bar filter-bar--actions" onSubmit={applyFilters}>
             <label>
               Action
               <input
@@ -137,9 +138,16 @@ export function AuditPage() {
               To
               <input name="to" type="datetime-local" defaultValue={filters.to} />
             </label>
-            <button className="button secondary" type="submit">
-              Apply filters
-            </button>
+            <div className="filter-actions">
+              <button className="button primary" type="submit">
+                Apply filters
+              </button>
+              {filterCount ? (
+                <button className="button secondary" type="button" onClick={clearFilters}>
+                  Clear
+                </button>
+              ) : null}
+            </div>
           </form>
         </TableToolbar>
 
@@ -147,51 +155,62 @@ export function AuditPage() {
           <LoadingState label="Loading audit events" />
         ) : audit.error ? (
           <ErrorState error={audit.error} retry={audit.reload} />
+        ) : rows.length ? (
+          <DataTable
+            ariaLabel="Audit events"
+            rows={rows}
+            rowKey={(event) => event.id}
+            columns={[
+              {
+                header: 'Action',
+                cell: (event) => (
+                  <>
+                    <strong>{titleCase(event.action)}</strong>
+                    {event.reason ? <small>{event.reason}</small> : null}
+                  </>
+                ),
+              },
+              {
+                header: 'Actor',
+                cell: (event) => (
+                  <>
+                    {event.actor?.name ?? 'System'}
+                    {event.actor?.email ? <small>{event.actor.email}</small> : null}
+                  </>
+                ),
+              },
+              {
+                header: 'Platform',
+                cell: (event) => event.platform?.name ?? 'Control plane',
+              },
+              {
+                header: 'Outcome',
+                cell: (event) => <StatusBadge value={event.outcome} />,
+              },
+              {
+                header: 'When',
+                cell: (event) => formatDate(event.createdAt),
+              },
+              {
+                header: 'Request',
+                cell: (event) => (
+                  <code title={event.requestId}>{event.requestId.slice(0, 12)}…</code>
+                ),
+              },
+            ]}
+          />
         ) : (
           <table aria-label="Audit events">
-            <thead>
-              <tr>
-                <th>Action</th>
-                <th>Actor</th>
-                <th>Platform</th>
-                <th>Outcome</th>
-                <th>When</th>
-                <th>Request</th>
-              </tr>
-            </thead>
             <tbody>
-              {rows.length ? (
-                rows.map((event) => (
-                  <tr key={event.id}>
-                    <td>
-                      <strong>{titleCase(event.action)}</strong>
-                      {event.reason ? <small>{event.reason}</small> : null}
-                    </td>
-                    <td>
-                      {event.actor?.name ?? 'System'}
-                      {event.actor?.email ? <small>{event.actor.email}</small> : null}
-                    </td>
-                    <td>{event.platform?.name ?? 'Control plane'}</td>
-                    <td>
-                      <StatusBadge value={event.outcome} />
-                    </td>
-                    <td>{formatDate(event.createdAt)}</td>
-                    <td>
-                      <code title={event.requestId}>{event.requestId.slice(0, 12)}…</code>
-                    </td>
-                  </tr>
-                ))
-              ) : (
-                <EmptyTable
-                  colSpan={6}
-                  title={filterCount ? 'No events match these filters' : 'No audit events yet'}
-                  description={
-                    filterCount
-                      ? 'Broaden the date range or clear filters. Exported CSV uses the same filter set.'
-                      : 'Activity will appear here after sign-ins, access changes, and operator actions.'
-                  }
-                />
-              )}
+              <EmptyTable
+                colSpan={6}
+                title={filterCount ? 'No events match these filters' : 'No audit events yet'}
+                description={
+                  filterCount
+                    ? 'Broaden the date range or clear filters. Exported CSV uses the same filter set.'
+                    : 'Activity will appear here after sign-ins, access changes, and operator actions.'
+                }
+              />
             </tbody>
           </table>
         )}

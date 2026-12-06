@@ -1,3 +1,5 @@
+import type { ReactNode } from 'react';
+
 export function LoadingState({ label = 'Loading' }: { label?: string }) {
   return (
     <div className="state-card" role="status">
@@ -28,13 +30,18 @@ export function EmptyState({
   title,
   description,
   action,
+  icon,
 }: {
   title: string;
   description: string;
   action?: { label: string; onClick?: () => void; href?: string };
+  icon?: ReactNode;
 }) {
   return (
-    <div className="state-card" role="status">
+    <div className="empty-state" role="status">
+      <div className="empty-state-icon" aria-hidden="true">
+        {icon ?? '◇'}
+      </div>
       <strong>{title}</strong>
       <span>{description}</span>
       {action?.href ? (

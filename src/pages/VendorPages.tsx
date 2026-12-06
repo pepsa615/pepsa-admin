@@ -9,7 +9,13 @@ import { api } from '../core/api.js';
 import { criticalRequestMessage, executeCriticalOperation } from '../core/criticalOperation.js';
 import { formatDate, formatMoney, titleCase } from '../core/format.js';
 import { useAsync } from '../core/useAsync.js';
-import { AnalyticsCard, BarChart, DonutChart, TrendBars } from '../components/Analytics.js';
+import { AnalyticsCard } from '../components/Analytics.js';
+import {
+  BreakdownPieChart,
+  ComparisonBarChart,
+  MultiLineChart,
+  TrendAreaChart,
+} from '../components/Charts.js';
 
 const PLATFORM = 'vendor';
 
@@ -513,11 +519,31 @@ export function VendorOverviewPage() {
         />
       </div>
       <div className="analytics-grid">
-        <AnalyticsCard title="Vendor lifecycle" description="All vendor states">
-          <DonutChart centerLabel="vendors" centerValue={total(value.vendors)} data={value.vendors.map((row) => ({ label: row.status.replaceAll('_', ' '), value: row.count }))} />
-        </AnalyticsCard>
         <AnalyticsCard title="Delivery activity" description="Current operational volume">
-          <BarChart data={[{ label: 'Orders', value: total(value.orders) }, { label: 'Dispatches', value: total(value.dispatches), color: '#355e4a' }, { label: 'Manifests', value: total(value.manifests), color: '#d59b31' }]} />
+          <ComparisonBarChart
+            data={[
+              { label: 'Orders', value: total(value.orders) },
+              { label: 'Dispatches', value: total(value.dispatches) },
+              { label: 'Manifests', value: total(value.manifests) },
+            ]}
+          />
+        </AnalyticsCard>
+        <AnalyticsCard title="Vendor lifecycle" description="Status breakdown">
+          <BreakdownPieChart
+            data={value.vendors.map((row) => ({
+              label: row.status.replaceAll('_', ' '),
+              value: row.count,
+            }))}
+          />
+        </AnalyticsCard>
+        <AnalyticsCard title="Order status mix" description="Orders grouped by lifecycle state">
+          <ComparisonBarChart
+            horizontal
+            data={value.orders.map((row) => ({
+              label: row.status.replaceAll('_', ' '),
+              value: row.count,
+            }))}
+          />
         </AnalyticsCard>
       </div>
       <div className="content-grid two-column">
@@ -595,8 +621,8 @@ export function VendorPerformancePage() {
         <ErrorState
           error={performance.error ?? health.error ?? new Error('Data unavailable')}
           retry={() => {
-            performance.reload();
-            health.reload();
+            void performance.reload({ soft: true });
+            void health.reload({ soft: true });
           }}
         />
       ) : performance.data && health.data ? (
@@ -635,16 +661,35 @@ export function VendorPerformancePage() {
           </div>
           <div className="analytics-grid">
             <AnalyticsCard title="Daily orders" description={`${days}-day order volume from source KPIs`}>
-              <TrendBars
-                points={performance.data.series as Array<Record<string, unknown>>}
-                valueKey="orderCount"
+              <TrendAreaChart
+                valueLabel="Orders"
+                data={performance.data.series.map((row) => ({
+                  label: row.date,
+                  value: row.orderCount,
+                }))}
+              />
+            </AnalyticsCard>
+            <AnalyticsCard title="Orders vs dispatches" description="Daily fulfillment workload">
+              <MultiLineChart
+                data={performance.data.series.map((row) => ({
+                  label: row.date,
+                  orders: row.orderCount,
+                  dispatches: row.dispatchCount,
+                }))}
+                series={[
+                  { key: 'orders', label: 'Orders' },
+                  { key: 'dispatches', label: 'Dispatches', color: '#0a2540' },
+                ]}
               />
             </AnalyticsCard>
             <AnalyticsCard title="Daily GMV" description={performance.data.gmvDefinition}>
-              <TrendBars
-                points={performance.data.series as Array<Record<string, unknown>>}
-                valueKey="gmvMinor"
-                valueLabel={(value) => money(value)}
+              <TrendAreaChart
+                color="#0a2540"
+                valueLabel="GMV (minor units)"
+                data={performance.data.series.map((row) => ({
+                  label: row.date,
+                  value: row.gmvMinor,
+                }))}
               />
             </AnalyticsCard>
           </div>
@@ -1065,20 +1110,19 @@ export function VendorDetailPage() {
       {tab === 'overview' ? (
         <>
           <div className="analytics-grid">
-            <AnalyticsCard title="Order lifecycle" description="All orders for this vendor">
-              <DonutChart
-                centerLabel="orders"
-                centerValue={vendor._count.orders}
-                data={vendor.performance.orders.map((row) => ({
-                  label: titleCase(row.status),
+            <AnalyticsCard title="Dispatch performance" description="Mode and completion posture">
+              <ComparisonBarChart
+                horizontal
+                data={vendor.performance.dispatches.map((row) => ({
+                  label: `${titleCase(row.mode)} · ${titleCase(row.status)}`,
                   value: row._count._all,
                 }))}
               />
             </AnalyticsCard>
-            <AnalyticsCard title="Dispatch performance" description="Mode and completion posture">
-              <BarChart
-                data={vendor.performance.dispatches.map((row) => ({
-                  label: `${titleCase(row.mode)} · ${titleCase(row.status)}`,
+            <AnalyticsCard title="Order lifecycle" description="Status breakdown for this vendor">
+              <BreakdownPieChart
+                data={vendor.performance.orders.map((row) => ({
+                  label: titleCase(row.status),
                   value: row._count._all,
                 }))}
               />
@@ -1415,7 +1459,7 @@ export function VendorDetailPage() {
                 : `${titleCase(action)} completed.`,
             );
             setAction(undefined);
-            if (outcome.status === 'executed') data.reload();
+            if (outcome.status === 'executed') void data.reload({ soft: true });
           }}
         />
       ) : null}
@@ -1676,7 +1720,7 @@ export function VendorFeesPage() {
                 : 'Fee version created.',
             );
             setCreating(false);
-            if (outcome.status === 'executed') data.reload();
+            if (outcome.status === 'executed') void data.reload({ soft: true });
           }}
         >
           <label>
@@ -1748,7 +1792,7 @@ export function VendorFeesPage() {
                 : `${titleCase(operation)} completed.`,
             );
             setSelected(undefined);
-            if (outcome.status === 'executed') data.reload();
+            if (outcome.status === 'executed') void data.reload({ soft: true });
           }}
         >
           {selected.status !== 'ACTIVE' ? (
@@ -1920,7 +1964,7 @@ function RiderProvisioningPanel() {
             });
             setRetry(undefined);
             setMessage('Rider provisioning retry started.');
-            rows.reload();
+            void rows.reload({ soft: true });
           }}
         />
       ) : null}
@@ -1935,7 +1979,7 @@ function WorkbenchTable({
 }: {
   view: 'operations' | 'finance' | 'exceptions' | 'audit' | 'reviews' | 'dispatchers';
   data: Workbench;
-  reload(): void;
+  reload(options?: { soft?: boolean }): void;
 }) {
   const [pendingAction, setPendingAction] = useState<{
     operation: string;
@@ -1954,7 +1998,7 @@ function WorkbenchTable({
         await api.mutate(PLATFORM, pendingAction.operation, reason, pendingAction.payload);
         setMessage(`${pendingAction.title} completed.`);
         setPendingAction(undefined);
-        reload();
+        reload({ soft: true });
       }}
     />
   ) : null;
