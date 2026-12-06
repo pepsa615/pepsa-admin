@@ -6,6 +6,7 @@ import { EmptyState, ErrorState, LoadingState, StatusBadge } from '../components
 import { api, type AccessReview, type Approval, type EmergencyAccess } from '../core/api.js';
 import { formatDate, titleCase } from '../core/format.js';
 import { useAsync } from '../core/useAsync.js';
+import { TableToolbar } from '../components/ui.js';
 
 const errorMessage = (cause: unknown) =>
   cause instanceof Error ? cause.message : 'The action failed';
@@ -41,9 +42,9 @@ export function ApprovalsPage() {
   };
   return (
     <Page
-      eyebrow="Governance"
-      title="Approvals"
-      description="Two-person control for privilege escalation, critical platform work, and credential changes."
+      eyebrow="Governance · Dual control"
+      title="Approval requests"
+      description="Sensitive actions need a second administrator. Requesters submit intent here; approvers review the exact payload before it can be executed."
       action={
         <div className="inline-actions">
           <button className="button secondary" onClick={() => setStepUp(true)}>
@@ -64,11 +65,19 @@ export function ApprovalsPage() {
       ) : !data.data?.length ? (
         <EmptyState
           title="No approval requests"
-          description="Critical actions awaiting independent review appear here."
+          description="When someone requests access to a critical role, credential rotation, or similar work, it shows up here for independent review."
+          action={
+            auth.can('admin.approvals.request')
+              ? { label: 'Request approval', onClick: () => setCreating(true) }
+              : undefined
+          }
         />
       ) : (
         <div className="table-panel">
-          <table>
+          <TableToolbar
+            summary={`${data.data.length} request${data.data.length === 1 ? '' : 's'}`}
+          />
+          <table aria-label="Approval requests">
             <thead>
               <tr>
                 <th>Action</th>
@@ -118,6 +127,9 @@ export function ApprovalsPage() {
               <div>
                 <p className="eyebrow">Sensitive action</p>
                 <h2>Request independent approval</h2>
+                <p className="modal-description">
+                  Describe the change clearly. Approvers see this reason and the payload fields below.
+                </p>
               </div>
               <button type="button" className="icon-control" onClick={() => setCreating(false)}>
                 ×
@@ -125,7 +137,7 @@ export function ApprovalsPage() {
             </header>
             {error && <div className="form-error">{error}</div>}
             <label>
-              Action
+              Action type
               <select name="action">
                 <option value="role.assign">Assign critical role</option>
                 <option value="role.define">Define critical role</option>
@@ -134,7 +146,7 @@ export function ApprovalsPage() {
               </select>
             </label>
             <label>
-              Risk
+              Risk level
               <select name="riskLevel">
                 <option>CRITICAL</option>
                 <option>HIGH</option>
@@ -168,6 +180,9 @@ export function ApprovalsPage() {
               <textarea name="reason" minLength={8} required />
             </label>
             <footer>
+              <button type="button" className="button secondary" onClick={() => setCreating(false)}>
+                Cancel
+              </button>
               <button className="button primary">Submit request</button>
             </footer>
           </form>
@@ -224,12 +239,17 @@ function ApprovalDecision({
             ×
           </button>
         </header>
-        <p>{approval.reason}</p>
+        <p className="modal-description">{approval.reason}</p>
         <ApprovalSummary approval={approval} />
         {error && <div className="form-error">{error}</div>}
         <label>
           Decision reason
-          <textarea value={reason} onChange={(event) => setReason(event.target.value)} />
+          <textarea
+            value={reason}
+            onChange={(event) => setReason(event.target.value)}
+            placeholder="Document why you approve or reject — required for the audit log."
+            minLength={8}
+          />
         </label>
         <footer>
           {approval.status === 'PENDING' && approval.requester.id === currentUserId && (
@@ -330,9 +350,9 @@ export function AccessReviewsPage() {
   };
   return (
     <Page
-      eyebrow="Access certification"
+      eyebrow="Governance · Certification"
       title="Access reviews"
-      description="Periodically certify every active platform assignment and revoke stale access immediately."
+      description="Run campaigns to confirm each platform assignment is still required. Decisions are recorded immediately — choose revoke when access should end."
       action={
         <div className="inline-actions">
           <button className="button secondary" onClick={() => setStepUp(true)}>
@@ -353,7 +373,12 @@ export function AccessReviewsPage() {
       ) : !data.data?.length ? (
         <EmptyState
           title="No review campaigns"
-          description="Start a campaign to certify current platform access."
+          description="Start a campaign for a platform when you need managers to certify active role assignments before a due date."
+          action={
+            auth.can('admin.reviews.manage')
+              ? { label: 'Start review', onClick: () => setCreating(true) }
+              : undefined
+          }
         />
       ) : (
         <div className="review-grid">
@@ -404,7 +429,14 @@ export function AccessReviewsPage() {
             onSubmit={create}
           >
             <header>
-              <h2>Start access review</h2>
+              <div>
+                <p className="eyebrow">New campaign</p>
+                <h2>Start access review</h2>
+                <p className="modal-description">
+                  Snapshots active assignments on the selected platform. Reviewers decide keep or
+                  revoke per person.
+                </p>
+              </div>
               <button type="button" className="icon-control" onClick={() => setCreating(false)}>
                 ×
               </button>
@@ -430,6 +462,9 @@ export function AccessReviewsPage() {
               <input name="dueAt" type="datetime-local" required />
             </label>
             <footer>
+              <button type="button" className="button secondary" onClick={() => setCreating(false)}>
+                Cancel
+              </button>
               <button className="button primary">Start campaign</button>
             </footer>
           </form>
@@ -476,13 +511,19 @@ function ReviewDecision({
             ×
           </button>
         </header>
-        <p>
-          {selection.item.assignment.role.name} · {selection.review.platform.name}
+        <p className="modal-description">
+          Role: <strong>{selection.item.assignment.role.name}</strong> · Platform:{' '}
+          {selection.review.platform.name}
         </p>
         {error && <div className="form-error">{error}</div>}
         <label>
           Review evidence
-          <textarea value={reason} onChange={(event) => setReason(event.target.value)} />
+          <textarea
+            value={reason}
+            onChange={(event) => setReason(event.target.value)}
+            placeholder="Note who confirmed continued need for this access (ticket, manager, etc.)."
+            minLength={8}
+          />
         </label>
         <footer>
           <button className="button danger" onClick={() => void decide('REVOKE')}>
@@ -528,9 +569,9 @@ export function EmergencyAccessPage() {
   };
   return (
     <Page
-      eyebrow="Break glass"
+      eyebrow="Governance · Break glass"
       title="Emergency access"
-      description="Time-bound, independently approved production access tied to a declared incident."
+      description="Short-lived production permissions tied to an incident ID. Requests need independent approval and auto-expire."
       action={
         <div className="inline-actions">
           <button className="button secondary" onClick={() => setStepUp(true)}>
@@ -550,12 +591,18 @@ export function EmergencyAccessPage() {
         <ErrorState error={data.error} retry={data.reload} />
       ) : !data.data?.length ? (
         <EmptyState
-          title="No emergency access"
-          description="Break-glass requests and grants appear here."
+          title="No emergency access grants"
+          description="Active and historical break-glass requests appear here after someone submits an incident-scoped access request."
+          action={
+            auth.can('admin.emergency.request')
+              ? { label: 'Request emergency access', onClick: () => setCreating(true) }
+              : undefined
+          }
         />
       ) : (
         <div className="table-panel">
-          <table>
+          <TableToolbar summary={`${data.data.length} grant${data.data.length === 1 ? '' : 's'}`} />
+          <table aria-label="Emergency access grants">
             <thead>
               <tr>
                 <th>Recipient</th>
@@ -603,6 +650,10 @@ export function EmergencyAccessPage() {
               <div>
                 <p className="eyebrow">Break-glass request</p>
                 <h2>Request emergency access</h2>
+                <p className="modal-description">
+                  Grant temporary permissions for incident response. Choose the smallest permission
+                  set and shortest duration that unblock recovery.
+                </p>
               </div>
               <button type="button" className="icon-control" onClick={() => setCreating(false)}>
                 ×
@@ -661,6 +712,9 @@ export function EmergencyAccessPage() {
               <textarea name="reason" required minLength={8} />
             </label>
             <footer>
+              <button type="button" className="button secondary" onClick={() => setCreating(false)}>
+                Cancel
+              </button>
               <button className="button danger">Submit break-glass request</button>
             </footer>
           </form>
@@ -717,14 +771,19 @@ function EmergencyDecision({
             ×
           </button>
         </header>
-        <p>
+        <p className="modal-description">
           {grant.platform.name} · {grant.permissions.join(', ')}
         </p>
         <p>{grant.reason}</p>
         {error && <div className="form-error">{error}</div>}
         <label>
           Decision reason
-          <textarea value={reason} onChange={(event) => setReason(event.target.value)} />
+          <textarea
+            value={reason}
+            onChange={(event) => setReason(event.target.value)}
+            placeholder="Record incident context and why you approve, reject, or revoke."
+            minLength={8}
+          />
         </label>
         <footer>
           {grant.status === 'PENDING' && canApprove && grant.requester.id !== currentUserId && (

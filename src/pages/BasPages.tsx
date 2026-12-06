@@ -1,9 +1,10 @@
 import { useEffect, useState } from 'react';
-import { useNavigate, useSearchParams } from 'react-router-dom';
+import { Link, useNavigate, useSearchParams } from 'react-router-dom';
 import { useAuth } from '../app/AuthContext.js';
 import { StepUpDialog } from '../components/StepUpDialog.js';
 import { Page } from '../components/Page.js';
 import { EmptyState, ErrorState, LoadingState, StatusBadge } from '../components/States.js';
+import { ConfirmDialog, Metric, SectionCard } from '../components/ui.js';
 import { api, type BasOverview } from '../core/api.js';
 import { AnalyticsCard, BarChart, DonutChart } from '../components/Analytics.js';
 import { formatDate, formatMoney } from '../core/format.js';
@@ -218,47 +219,164 @@ export function BasOverviewPage() {
     () => api.operation<BasOverview>('business-as-a-service', 'overview'),
     [],
   );
+  const data = result.data;
+  const attention: Array<{
+    to: string;
+    title: string;
+    detail: string;
+    count: number;
+    tone: 'warning' | 'danger';
+  }> = [];
+  if (data?.businesses.pendingReview) {
+    attention.push({
+      to: '/p/business-as-a-service/businesses',
+      title: 'Pending business reviews',
+      detail: 'Applications waiting for an approve, reject, or suspend decision',
+      count: data.businesses.pendingReview,
+      tone: 'warning',
+    });
+  }
+  if (data?.orders.exceptions) {
+    attention.push({
+      to: '/p/business-as-a-service/orders',
+      title: 'Order exceptions',
+      detail: 'Fulfillment rows that need investigation across tenants',
+      count: data.orders.exceptions,
+      tone: 'danger',
+    });
+  }
+
   return (
     <Page
       eyebrow="Business as a Service"
-      title="Platform overview"
-      description="Tenant, fulfillment, and financial posture through the isolated BAS admin contract."
+      title="BAS overview"
+      description={
+        data
+          ? `Tenant, fulfillment, and wallet posture. Figures generated ${formatDate(data.generatedAt)}.`
+          : 'Tenant, fulfillment, and wallet posture for API businesses on Pepsa.'
+      }
     >
       {result.loading ? (
         <LoadingState />
-      ) : result.error || !result.data ? (
+      ) : result.error || !data ? (
         <ErrorState error={result.error ?? new Error('No data')} retry={result.reload} />
       ) : (
-        <><div className="metric-grid">
-          <article className="metric">
-            <span>Total businesses</span>
-            <strong>{result.data.businesses.total}</strong>
-            <small>{result.data.businesses.pendingReview} pending review</small>
-          </article>
-          <article className="metric">
-            <span>Total orders</span>
-            <strong>{result.data.orders.total}</strong>
-            <small>{result.data.orders.active} active now</small>
-          </article>
-          <article className="metric">
-            <span>Order exceptions</span>
-            <strong>{result.data.orders.exceptions}</strong>
-            <small>Require investigation</small>
-          </article>
-          <article className="metric">
-            <span>Wallet balance</span>
-            <strong>{formatMoney(result.data.finance.walletBalance)}</strong>
-            <small>{formatMoney(result.data.finance.reservedBalance)} reserved</small>
-          </article>
-        </div>
-        <div className="analytics-grid">
-          <AnalyticsCard title="Business review pipeline" description="Current application posture">
-            <DonutChart centerLabel="businesses" centerValue={result.data.businesses.total} data={[{ label: 'Pending review', value: result.data.businesses.pendingReview }, { label: 'Other states', value: Math.max(0, result.data.businesses.total - result.data.businesses.pendingReview), color: '#355e4a' }]} />
-          </AnalyticsCard>
-          <AnalyticsCard title="Order activity" description="Live operational distribution">
-            <BarChart data={[{ label: 'Active', value: result.data.orders.active }, { label: 'Exceptions', value: result.data.orders.exceptions, color: '#9d0208' }, { label: 'Other', value: Math.max(0, result.data.orders.total - result.data.orders.active - result.data.orders.exceptions), color: '#69736d' }]} />
-          </AnalyticsCard>
-        </div></>
+        <>
+          <div className="metric-grid">
+            <Metric
+              label="Total businesses"
+              value={data.businesses.total}
+              note={`${data.businesses.pendingReview} pending review`}
+            />
+            <Metric
+              label="Total orders"
+              value={data.orders.total}
+              note={`${data.orders.active} active now`}
+            />
+            <Metric
+              label="Order exceptions"
+              value={data.orders.exceptions}
+              note="Require investigation"
+            />
+            <Metric
+              label="Wallet balance"
+              value={formatMoney(data.finance.walletBalance, data.finance.currency)}
+              note={`${formatMoney(data.finance.reservedBalance, data.finance.currency)} reserved`}
+            />
+          </div>
+          <div className="analytics-grid">
+            <AnalyticsCard title="Business review pipeline" description="Current application posture">
+              <DonutChart
+                centerLabel="businesses"
+                centerValue={data.businesses.total}
+                data={[
+                  { label: 'Pending review', value: data.businesses.pendingReview },
+                  {
+                    label: 'Other states',
+                    value: Math.max(0, data.businesses.total - data.businesses.pendingReview),
+                    color: '#355e4a',
+                  },
+                ]}
+              />
+            </AnalyticsCard>
+            <AnalyticsCard title="Order activity" description="Live operational distribution">
+              <BarChart
+                data={[
+                  { label: 'Active', value: data.orders.active },
+                  { label: 'Exceptions', value: data.orders.exceptions, color: '#9d0208' },
+                  {
+                    label: 'Other',
+                    value: Math.max(
+                      0,
+                      data.orders.total - data.orders.active - data.orders.exceptions,
+                    ),
+                    color: '#69736d',
+                  },
+                ]}
+              />
+            </AnalyticsCard>
+          </div>
+          <div className="content-grid">
+            <SectionCard
+              eyebrow="Needs attention"
+              title="Operator queue"
+              description="Open the list to review or investigate."
+              action={
+                attention.length ? null : (
+                  <span className="muted">No pending reviews or exceptions reported</span>
+                )
+              }
+            >
+              {attention.length ? (
+                <div className="attention-list">
+                  {attention.map((item) => (
+                    <Link key={item.to + item.title} to={item.to}>
+                      <span className={`attention-icon ${item.tone}`}>
+                        {item.tone === 'danger' ? '!' : '•'}
+                      </span>
+                      <div>
+                        <strong>{item.title}</strong>
+                        <small>{item.detail}</small>
+                      </div>
+                      <b>{item.count}</b>
+                    </Link>
+                  ))}
+                </div>
+              ) : (
+                <p className="muted">Business and order queues look clear from the latest snapshot.</p>
+              )}
+            </SectionCard>
+            <SectionCard
+              eyebrow="Shortcuts"
+              title="Common workflows"
+              description="Jump to the screens operators use most."
+            >
+              <div className="attention-list">
+                <Link to="/p/business-as-a-service/businesses">
+                  <span className="attention-icon warning">→</span>
+                  <div>
+                    <strong>Businesses</strong>
+                    <small>Review tenants, documents, and API access</small>
+                  </div>
+                </Link>
+                <Link to="/p/business-as-a-service/orders">
+                  <span className="attention-icon warning">→</span>
+                  <div>
+                    <strong>Orders</strong>
+                    <small>Cross-tenant fulfillment and POD retention</small>
+                  </div>
+                </Link>
+                <Link to="/p/business-as-a-service/finance">
+                  <span className="attention-icon warning">→</span>
+                  <div>
+                    <strong>Finance</strong>
+                    <small>Wallet balances and reserved funds</small>
+                  </div>
+                </Link>
+              </div>
+            </SectionCard>
+          </div>
+        </>
       )}
     </Page>
   );
@@ -309,7 +427,7 @@ export function BusinessesPage() {
     <Page
       eyebrow="Business as a Service"
       title="Businesses"
-      description="Review tenant identity, operational status, environment, and API access."
+      description="Each row is a BAS tenant. Open one to review KYC documents, change status, set payment terms, or manage legal holds on uploads."
       action={
         auth.can('bas.businesses.review') ? (
           <div className="inline-actions">
@@ -618,19 +736,16 @@ function ReviewDialog({
   const [documentError, setDocumentError] = useState('');
   const [loadingDocumentId, setLoadingDocumentId] = useState('');
   const [legalHoldAssetId, setLegalHoldAssetId] = useState('');
-  const changeLegalHold = async (asset: Business['storedAssets'][number]) => {
-    const action = asset.legalHoldAt ? 'RELEASE' : 'PLACE';
-    const reason = window.prompt(
-      `${action === 'PLACE' ? 'Reason for placing' : 'Reason for releasing'} the legal hold (minimum 8 characters)`,
-    );
-    if (!reason) return;
-    if (reason.trim().length < 8) {
-      setDocumentError('A legal-hold reason of at least 8 characters is required');
-      return;
-    }
-    setLegalHoldAssetId(asset.id);
+  const [legalHoldPrompt, setLegalHoldPrompt] = useState<Business['storedAssets'][number]>();
+  const applyLegalHold = async (reason: string) => {
+    if (!legalHoldPrompt) return;
+    const action = legalHoldPrompt.legalHoldAt ? 'RELEASE' : 'PLACE';
+    setLegalHoldAssetId(legalHoldPrompt.id);
     setDocumentError('');
-    await setLegalHold(asset.id, action, reason.trim()).finally(() => setLegalHoldAssetId(''));
+    await setLegalHold(legalHoldPrompt.id, action, reason).finally(() => {
+      setLegalHoldAssetId('');
+      setLegalHoldPrompt(undefined);
+    });
   };
   const openDocument = async (assetId: string) => {
     setLoadingDocumentId(assetId);
@@ -653,6 +768,7 @@ function ReviewDialog({
     ? `data:${document.mimeType};base64,${document.contentBase64}`
     : undefined;
   return (
+    <>
     <div className="modal-backdrop">
       <form
         className="modal modal-wide"
@@ -764,7 +880,10 @@ function ReviewDialog({
                       type="button"
                       className="text-link"
                       disabled={Boolean(legalHoldAssetId)}
-                      onClick={() => void changeLegalHold(asset)}
+                      onClick={() => {
+                        setDocumentError('');
+                        setLegalHoldPrompt(asset);
+                      }}
                     >
                       {legalHoldAssetId === asset.id
                         ? 'Applying…'
@@ -855,6 +974,24 @@ function ReviewDialog({
         </footer>
       </form>
     </div>
+    <ConfirmDialog
+      open={Boolean(legalHoldPrompt)}
+      title={
+        legalHoldPrompt?.legalHoldAt ? 'Release document legal hold' : 'Place document legal hold'
+      }
+      description={
+        legalHoldPrompt?.legalHoldAt
+          ? 'Releasing a hold allows normal retention rules to apply again. This is recorded in the audit trail.'
+          : 'A legal hold pauses automated deletion for this upload. Provide a clear business reason.'
+      }
+      danger={!legalHoldPrompt?.legalHoldAt}
+      confirmLabel={legalHoldPrompt?.legalHoldAt ? 'Release hold' : 'Place hold'}
+      busy={Boolean(legalHoldAssetId)}
+      error={documentError}
+      onClose={() => setLegalHoldPrompt(undefined)}
+      onConfirm={(reason) => applyLegalHold(reason)}
+    />
+    </>
   );
 }
 
@@ -1005,23 +1142,18 @@ export function OrdersPage() {
   const result = useAsync(() => api.operation<Order[]>('business-as-a-service', 'orders'), []);
   const [holdError, setHoldError] = useState('');
   const [busyAssetId, setBusyAssetId] = useState('');
-  const changeLegalHold = async (asset: Order['assets'][number]) => {
-    const action = asset.legalHoldAt ? 'RELEASE' : 'PLACE';
-    const reason = window.prompt(
-      `${action === 'PLACE' ? 'Reason for placing' : 'Reason for releasing'} the POD legal hold (minimum 8 characters)`,
-    );
-    if (!reason) return;
-    if (reason.trim().length < 8) {
-      setHoldError('A legal-hold reason of at least 8 characters is required');
-      return;
-    }
-    setBusyAssetId(asset.id);
+  const [holdPrompt, setHoldPrompt] = useState<Order['assets'][number]>();
+  const applyPodLegalHold = async (reason: string) => {
+    if (!holdPrompt) return;
+    const action = holdPrompt.legalHoldAt ? 'RELEASE' : 'PLACE';
+    setBusyAssetId(holdPrompt.id);
     setHoldError('');
     try {
-      await api.mutate('business-as-a-service', 'asset-legal-hold', reason.trim(), {
-        assetId: asset.id,
+      await api.mutate('business-as-a-service', 'asset-legal-hold', reason, {
+        assetId: holdPrompt.id,
         action,
       });
+      setHoldPrompt(undefined);
       await result.reload();
     } catch (cause) {
       setHoldError(cause instanceof Error ? cause.message : 'Legal hold operation failed');
@@ -1031,10 +1163,29 @@ export function OrdersPage() {
   };
   return (
     <>
-      {holdError && <div className="form-error">{holdError}</div>}
+      {holdError && !holdPrompt ? <div className="form-error">{holdError}</div> : null}
+      <ConfirmDialog
+        open={Boolean(holdPrompt)}
+        title={holdPrompt?.legalHoldAt ? 'Release POD legal hold' : 'Place POD legal hold'}
+        description={
+          holdPrompt?.legalHoldAt
+            ? 'Proof-of-delivery evidence will follow normal retention after release.'
+            : 'Prevent automated expiry on this proof-of-delivery asset until the hold is released.'
+        }
+        danger={!holdPrompt?.legalHoldAt}
+        confirmLabel={holdPrompt?.legalHoldAt ? 'Release hold' : 'Place hold'}
+        busy={Boolean(busyAssetId)}
+        error={holdError}
+        onClose={() => {
+          setHoldPrompt(undefined);
+          setHoldError('');
+        }}
+        onConfirm={(reason) => applyPodLegalHold(reason)}
+      />
       <DataPage
         title="Orders"
-        description="Cross-tenant fulfillment activity, proof-of-delivery retention, and exceptions."
+        description="Every BAS fulfillment in one list. Use status and POD columns to spot exceptions; legal holds block automated evidence deletion."
+        emptyDescription="Orders appear when businesses create shipments through the BAS API."
         result={result}
         headers={[
           'Reference',
@@ -1073,7 +1224,10 @@ export function OrdersPage() {
                       type="button"
                       className="text-link"
                       disabled={Boolean(busyAssetId)}
-                      onClick={() => void changeLegalHold(asset)}
+                      onClick={() => {
+                        setHoldError('');
+                        setHoldPrompt(asset);
+                      }}
                     >
                       {busyAssetId === asset.id
                         ? 'Applying…'
@@ -1097,7 +1251,8 @@ export function FinancePage() {
   return (
     <DataPage
       title="Finance"
-      description="Wallet exposure across BAS tenants. Adjustments require a separate critical-risk capability."
+      description="Wallet exposure across BAS tenants. Balances are read-only here; wallet adjustments use a separate critical-risk workflow."
+      emptyDescription="Wallets are created when a business is approved and funds their account."
       result={result}
       headers={['Business', 'Environment', 'Status', 'Balance', 'Reserved', 'Updated']}
       row={(wallet) => (
@@ -1699,7 +1854,8 @@ export function TransactionsPage() {
   return (
     <DataPage
       title="Transactions"
-      description="Read-only financial movement history with destination correlation references."
+      description="Read-only ledger of wallet movements. Use correlation references when tracing a dispute."
+      emptyDescription="Transactions appear as businesses fund wallets and pay for deliveries."
       result={result}
       headers={['Business', 'Environment', 'Type', 'Category', 'Status', 'Amount', 'Created']}
       row={(item) => (
@@ -1726,7 +1882,8 @@ export function InvoicesPage() {
   return (
     <DataPage
       title="Invoices"
-      description="Billing exposure and due-date status across BAS tenants."
+      description="Billing periods and payment status for postpaid tenants."
+      emptyDescription="Invoices are generated on each tenant billing cycle."
       result={result}
       headers={['Business', 'Environment', 'Cycle', 'Status', 'Subtotal', 'Paid', 'Due']}
       row={(item) => (
@@ -2069,7 +2226,8 @@ export function PlatformAuditPage() {
   return (
     <DataPage
       title="Platform audit"
-      description="BAS-owned audit evidence correlated with control-plane request identifiers."
+      description="Privileged BAS actions with entity and request identifiers for control-plane correlation."
+      emptyDescription="Audit events are recorded as operators and systems change BAS state."
       result={result}
       headers={['Action', 'Entity', 'Entity ID', 'Request ID', 'Occurred']}
       row={(item) => (
@@ -2097,12 +2255,16 @@ function DataPage<T extends { id: string }>({
   result,
   headers,
   row,
+  emptyTitle,
+  emptyDescription,
 }: {
   title: string;
   description: string;
   result: ReturnType<typeof useAsync<T[]>>;
   headers: string[];
   row(value: T): React.ReactNode;
+  emptyTitle?: string;
+  emptyDescription?: string;
 }) {
   return (
     <Page eyebrow="Business as a Service" title={title} description={description}>
@@ -2111,7 +2273,12 @@ function DataPage<T extends { id: string }>({
       ) : result.error ? (
         <ErrorState error={result.error} retry={result.reload} />
       ) : !result.data?.length ? (
-        <EmptyState title={`No ${title.toLowerCase()}`} description="No records match this view." />
+        <EmptyState
+          title={emptyTitle ?? `No ${title.toLowerCase()} yet`}
+          description={
+            emptyDescription ?? `When ${title.toLowerCase()} exist for your tenants, they will appear in this table.`
+          }
+        />
       ) : (
         <div className="table-panel">
           <table aria-label={`${title} records`}>

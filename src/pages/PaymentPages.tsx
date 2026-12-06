@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react';
-import { useNavigate, useSearchParams } from 'react-router-dom';
+import { Link, useNavigate, useSearchParams } from 'react-router-dom';
 import { useAuth } from '../app/AuthContext.js';
 import { Page } from '../components/Page.js';
 import { StepUpDialog } from '../components/StepUpDialog.js';
@@ -13,6 +13,7 @@ import {
   type JsonRecord,
 } from '../components/OpsUi.js';
 import { EmptyState, ErrorState, LoadingState, StatusBadge } from '../components/States.js';
+import { Metric, SectionCard } from '../components/ui.js';
 import { api } from '../core/api.js';
 import { criticalRequestMessage, executeCriticalOperation } from '../core/criticalOperation.js';
 import { useAsync } from '../core/useAsync.js';
@@ -31,9 +32,9 @@ export function PaymentOverviewPage() {
   const checkoutRows = asRecords(checkout.data);
   return (
     <Page
-      eyebrow="Pepsa Payment"
-      title="Payment overview"
-      description="SVA and checkout provisioning posture through the pepsa-payment admin contract."
+      eyebrow="Pepsa Pay"
+      title="Provisioning overview"
+      description="How many SVA and checkout (DVA) rows the admin API currently returns. Open each queue to inspect status and reconcile stuck provisioning."
     >
       {loading ? (
         <LoadingState />
@@ -46,38 +47,52 @@ export function PaymentOverviewPage() {
           }}
         />
       ) : (
-        <div className="metric-grid">
-          <article className="metric">
-            <span>SVA provisioning</span>
-            <strong>{svaRows.length}</strong>
-            <small>Visible queue rows</small>
-          </article>
-          <article className="metric">
-            <span>Checkout / DVA</span>
-            <strong>{checkoutRows.length}</strong>
-            <small>Visible queue rows</small>
-          </article>
-          <article className="metric">
-            <span>SVA sample</span>
-            <strong>
-              {scalar(
-                svaRows[0]?.status ?? svaRows[0]?.state ?? (svaRows.length ? 'loaded' : 'empty'),
-              )}
-            </strong>
-            <small>First row status</small>
-          </article>
-          <article className="metric">
-            <span>Checkout sample</span>
-            <strong>
-              {scalar(
-                checkoutRows[0]?.status ??
-                  checkoutRows[0]?.state ??
-                  (checkoutRows.length ? 'loaded' : 'empty'),
-              )}
-            </strong>
-            <small>First row status</small>
-          </article>
-        </div>
+        <>
+          <div className="metric-grid">
+            <Metric
+              label="SVA queue"
+              value={svaRows.length}
+              note="Rows from sva-provisioning-list"
+            />
+            <Metric
+              label="Checkout / DVA queue"
+              value={checkoutRows.length}
+              note="Rows from checkout-provisioning-list"
+            />
+          </div>
+          <div className="content-grid two-column">
+            <SectionCard
+              title="Static virtual accounts"
+              description="Dedicated accounts for wallet owners. Use reconcile actions when provider state diverges."
+              action={
+                <Link className="text-link" to="/p/pepsa-payment/sva">
+                  Open SVA queue
+                </Link>
+              }
+            >
+              <p className="muted">
+                {svaRows.length
+                  ? `${svaRows.length} row${svaRows.length === 1 ? '' : 's'} loaded. Status and errors are on each row in the queue.`
+                  : 'No SVA provisioning rows are visible right now.'}
+              </p>
+            </SectionCard>
+            <SectionCard
+              title="Checkout dedicated accounts"
+              description="Per-checkout collection accounts. Activate or retry when checkout funding stalls."
+              action={
+                <Link className="text-link" to="/p/pepsa-payment/checkout">
+                  Open checkout queue
+                </Link>
+              }
+            >
+              <p className="muted">
+                {checkoutRows.length
+                  ? `${checkoutRows.length} row${checkoutRows.length === 1 ? '' : 's'} loaded. Open the queue to reconcile with provider evidence.`
+                  : 'No checkout provisioning rows are visible right now.'}
+              </p>
+            </SectionCard>
+          </div>
+        </>
       )}
     </Page>
   );
@@ -99,9 +114,9 @@ export function PaymentPlatformsPage() {
 
   return (
     <Page
-      eyebrow="Pepsa Payment"
-      title="Platforms"
-      description="Browse payment platforms, onboard tenants, change status, and rotate API keys."
+      eyebrow="Pepsa Pay"
+      title="Payment platforms"
+      description="Tenants that call Pepsa Pay. Onboard new platforms, suspend or revoke access, and rotate API keys with a business reason."
       action={
         <div className="inline-actions">
           {auth.can('payment.platforms.keys.rotate') || auth.can('payment.platforms.status') ? (
@@ -525,9 +540,9 @@ export function PaymentSettingsPage() {
 
   return (
     <Page
-      eyebrow="Pepsa Payment"
-      title="Settings"
-      description="Transfer, VAS, and settlement policy for a payment platform."
+      eyebrow="Pepsa Pay"
+      title="Platform settings"
+      description="Transfer fees, value-added services pricing, and settlement timing for one payment platform."
       action={
         <button className="button secondary" onClick={() => setStepUp(true)}>
           Verify MFA
@@ -592,76 +607,95 @@ export function PaymentSettingsPage() {
           }}
         />
       ) : (
-        <>
-          <h2 className="section-title">Transfer</h2>
-          <DetailPanel
-            entries={[
-              {
-                label: 'Internal fee',
-                value: scalar(transfer.data?.internal_transfer_fee),
-              },
-              {
-                label: 'External fee',
-                value: scalar(transfer.data?.external_transfer_fee),
-              },
-              { label: 'Stamp duty', value: scalar(transfer.data?.stamp_duty_amount) },
-              {
-                label: 'Stamp duty minimum',
-                value: scalar(transfer.data?.stamp_duty_minimum_threshold),
-              },
-              {
-                label: 'Active',
-                value: <StatusBadge value={String(transfer.data?.active ?? false)} />,
-              },
-            ]}
-          />
-          {auth.can('payment.settings.transfer') ? (
-            <button className="button secondary" onClick={() => setPatch('transfer')}>
-              Edit transfer settings
-            </button>
-          ) : null}
-          <h2 className="section-title">VAS</h2>
-          <DetailPanel
-            entries={[
-              { label: 'Airtime fee', value: scalar(vas.data?.airtime_fee) },
-              { label: 'Data fee', value: scalar(vas.data?.data_fee) },
-              { label: 'Electricity fee', value: scalar(vas.data?.electricity_fee) },
-              { label: 'Cable TV fee', value: scalar(vas.data?.cable_tv_fee) },
-              { label: 'Other fee', value: scalar(vas.data?.other_fee) },
-              {
-                label: 'Active',
-                value: <StatusBadge value={String(vas.data?.active ?? false)} />,
-              },
-            ]}
-          />
-          {auth.can('payment.settings.vas') ? (
-            <button className="button secondary" onClick={() => setPatch('vas')}>
-              Edit VAS settings
-            </button>
-          ) : null}
-          <h2 className="section-title">Settlement</h2>
-          <DetailPanel
-            entries={[
-              {
-                label: 'Escrow hold hours',
-                value: scalar(settlement.data?.escrow_hold_hours),
-              },
-              {
-                label: 'Checkout expiry hours',
-                value: scalar(settlement.data?.checkout_expiry_hours),
-              },
-              {
-                label: 'Active',
-                value: <StatusBadge value={String(settlement.data?.active ?? false)} />,
-              },
-            ]}
-          />
-          {auth.can('payment.settings.settlement') ? (
-            <button className="button secondary" onClick={() => setPatch('settlement')}>
-              Edit settlement settings
-            </button>
-          ) : null}
-        </>
+        <div className="content-grid two-column">
+          <SectionCard
+            title="Transfer pricing"
+            description="Fees applied to internal and external transfers, plus stamp duty rules."
+            action={
+              auth.can('payment.settings.transfer') ? (
+                <button className="button secondary" onClick={() => setPatch('transfer')}>
+                  Edit transfer
+                </button>
+              ) : null
+            }
+          >
+            <DetailPanel
+              entries={[
+                {
+                  label: 'Internal fee',
+                  value: scalar(transfer.data?.internal_transfer_fee),
+                },
+                {
+                  label: 'External fee',
+                  value: scalar(transfer.data?.external_transfer_fee),
+                },
+                { label: 'Stamp duty', value: scalar(transfer.data?.stamp_duty_amount) },
+                {
+                  label: 'Stamp duty minimum',
+                  value: scalar(transfer.data?.stamp_duty_minimum_threshold),
+                },
+                {
+                  label: 'Active',
+                  value: <StatusBadge value={String(transfer.data?.active ?? false)} />,
+                },
+              ]}
+            />
+          </SectionCard>
+          <SectionCard
+            title="Value-added services"
+            description="Bill payment and airtime/data fees for this tenant."
+            action={
+              auth.can('payment.settings.vas') ? (
+                <button className="button secondary" onClick={() => setPatch('vas')}>
+                  Edit VAS
+                </button>
+              ) : null
+            }
+          >
+            <DetailPanel
+              entries={[
+                { label: 'Airtime fee', value: scalar(vas.data?.airtime_fee) },
+                { label: 'Data fee', value: scalar(vas.data?.data_fee) },
+                { label: 'Electricity fee', value: scalar(vas.data?.electricity_fee) },
+                { label: 'Cable TV fee', value: scalar(vas.data?.cable_tv_fee) },
+                { label: 'Other fee', value: scalar(vas.data?.other_fee) },
+                {
+                  label: 'Active',
+                  value: <StatusBadge value={String(vas.data?.active ?? false)} />,
+                },
+              ]}
+            />
+          </SectionCard>
+          <SectionCard
+            className="panel--wide"
+            title="Settlement and checkout"
+            description="Escrow timing and checkout session expiry for this platform."
+            action={
+              auth.can('payment.settings.settlement') ? (
+                <button className="button secondary" onClick={() => setPatch('settlement')}>
+                  Edit settlement
+                </button>
+              ) : null
+            }
+          >
+            <DetailPanel
+              entries={[
+                {
+                  label: 'Escrow hold hours',
+                  value: scalar(settlement.data?.escrow_hold_hours),
+                },
+                {
+                  label: 'Checkout expiry hours',
+                  value: scalar(settlement.data?.checkout_expiry_hours),
+                },
+                {
+                  label: 'Active',
+                  value: <StatusBadge value={String(settlement.data?.active ?? false)} />,
+                },
+              ]}
+            />
+          </SectionCard>
+        </div>
       )}
       {error ? <p className="form-error">{error}</p> : null}
       {patch ? (
@@ -781,9 +815,9 @@ export function PaymentSvaPage() {
   const rows = asRecords(list.data);
   return (
     <Page
-      eyebrow="Pepsa Payment"
-      title="SVA provisioning"
-      description="Inspect SVA provisioning and reconcile stuck rows with attributed actions."
+      eyebrow="Pepsa Pay"
+      title="SVA provisioning queue"
+      description="Static virtual account requests from wallet onboarding. Reconcile retries, activations, or failures with a logged reason."
       action={
         auth.can('payment.sva.provisioning.reconcile') ? (
           <button className="button secondary" onClick={() => setStepUp(true)}>
@@ -909,9 +943,9 @@ export function PaymentCheckoutPage() {
   const rows = asRecords(list.data);
   return (
     <Page
-      eyebrow="Pepsa Payment"
-      title="Checkout / DVA provisioning"
-      description="Inspect checkout DVA provisioning and reconcile with provider evidence."
+      eyebrow="Pepsa Pay"
+      title="Checkout DVA queue"
+      description="Dedicated virtual accounts for checkout sessions. Reconcile when funding accounts fail or need manual activation."
       action={
         auth.can('payment.checkout.provisioning.reconcile') ? (
           <button className="button secondary" onClick={() => setStepUp(true)}>
@@ -1034,9 +1068,9 @@ export function PaymentKycPage() {
   const [result, setResult] = useState<JsonRecord>();
   return (
     <Page
-      eyebrow="Pepsa Payment"
-      title="KYC encryption"
-      description="Rotate KYC field encryption under the active key. MFA step-up is required."
+      eyebrow="Pepsa Pay"
+      title="KYC encryption rotation"
+      description="Re-encrypt stored NIN and BVN fields under the active key. Requires MFA step-up and dual approval where configured."
       action={
         <div className="inline-actions">
           <button className="button secondary" onClick={() => setStepUp(true)}>

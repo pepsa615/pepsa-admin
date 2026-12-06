@@ -4,7 +4,7 @@ import { Page } from '../components/Page.js';
 import { ReasonModal } from '../components/OpsUi.js';
 import { StepUpDialog } from '../components/StepUpDialog.js';
 import { EmptyState, ErrorState, LoadingState, StatusBadge } from '../components/States.js';
-import { SectionCard } from '../components/ui.js';
+import { Metric, PageTabs, SectionCard } from '../components/ui.js';
 import { api } from '../core/api.js';
 import { criticalRequestMessage, executeCriticalOperation } from '../core/criticalOperation.js';
 import { formatDate, formatMoney, titleCase } from '../core/format.js';
@@ -429,10 +429,35 @@ function exportCsv(filename: string, headings: string[], rows: Array<Array<strin
 
 function provisioningMessage(value?: string) {
   if (!value) return 'No issue recorded';
-  if (value.includes('NINE_PSB')) return 'The payment provider rejected account creation. Review provider configuration or retry after confirmation.';
-  if (value.includes('IDEMPOTENCY') || value.includes('wallet already exists')) return 'An existing payment identity must be reconciled before retrying.';
-  if (value.includes('TIMEOUT')) return 'The provider did not confirm the request in time. Safe reconciliation is required.';
-  return 'Provisioning needs operator review. Use the request reference when investigating.';
+  let text = value.trim();
+  // Provider stacks sometimes store full HTTP bodies in lastErrorCode — never show raw JSON to operators.
+  const jsonStart = text.indexOf('{');
+  if (jsonStart >= 0) {
+    try {
+      const parsed = JSON.parse(text.slice(jsonStart)) as {
+        error?: { message?: string; code?: string };
+        message?: string;
+      };
+      text =
+        parsed.error?.message ||
+        parsed.message ||
+        parsed.error?.code ||
+        text.slice(0, jsonStart).trim() ||
+        text;
+    } catch {
+      text = text.replace(/[{}\[\]"]/g, ' ').replace(/\s+/g, ' ').trim();
+    }
+  }
+  const lower = text.toLowerCase();
+  if (lower.includes('nine_psb') || lower.includes('9psb'))
+    return 'The payment provider rejected account creation. Review provider configuration or retry after confirmation.';
+  if (lower.includes('idempotency') || lower.includes('wallet already exists'))
+    return 'A payment wallet already exists for this identity. Reconcile the existing Pepsa Pay account before retrying.';
+  if (lower.includes('timeout'))
+    return 'The provider did not confirm the request in time. Safe reconciliation is required.';
+  if (lower.includes('conflict'))
+    return 'Provisioning conflicted with an existing record. Reconcile the payment identity, then retry.';
+  return text.length > 160 ? `${text.slice(0, 157)}…` : text;
 }
 
 export function VendorOverviewPage() {
@@ -886,6 +911,7 @@ export function VendorDetailPage() {
       ),
     [vendorId],
   );
+  const [tab, setTab] = useState<'overview' | 'fleet' | 'orders' | 'transactions'>('overview');
   const [action, setAction] = useState<
     | 'vendor-suspend'
     | 'vendor-reactivate'
@@ -909,14 +935,56 @@ export function VendorDetailPage() {
       </Page>
     );
   const vendor = data.data!;
+  const availableFleet = vendor.fleet.filter((row) => row.availability).length;
+  const orderVolumeMinor = vendor.performance.orders.reduce(
+    (sum, row) => sum + (row._sum.amountMinor ?? 0),
+    0,
+  );
   return (
     <Page
       eyebrow="Vendor 360"
       title={vendor.businessName}
-      description={`${vendor.email} · ${vendor.phone}`}
+      description={`${vendor.email} · ${vendor.phone} · Operational profile, fleet, orders, and settlements.`}
       action={
         <div className="inline-actions">
-          <button className="button secondary" onClick={() => setStepUp(true)}>
+          <button
+            className="button secondary"
+            type="button"
+            onClick={() =>
+              exportCsv(
+                `${vendor.businessName}-operational-export.csv`,
+                ['Record type', 'Reference', 'Status', 'Amount (NGN)', 'Created'],
+                [
+                  ...vendor.recentOrders.map((row) => [
+                    'Order',
+                    row.publicReference,
+                    row.status,
+                    (row.amountMinor ?? 0) / 100,
+                    formatDate(row.createdAt),
+                  ]),
+                  ...vendor.recentTransactions.map((row) => [
+                    'Transaction',
+                    row.paymentReference ?? row.sourceReference,
+                    row.status,
+                    row.totalAmountMinor / 100,
+                    formatDate(row.createdAt),
+                  ]),
+                  ...vendor.fleet.map((row) => [
+                    'Fleet',
+                    row.latestRevision
+                      ? `${row.latestRevision.firstName} ${row.latestRevision.lastName}`
+                      : row.id,
+                    row.riderProvisioningStatus,
+                    row.totalOrdersPicked,
+                    formatDate(row.updatedAt),
+                  ]),
+                ],
+              )
+            }
+          >
+            Export data
+          </button>
+          <button className="button secondary" type="button" onClick={() => setStepUp(true)}>
             Verify MFA
           </button>
           <select
@@ -942,7 +1010,7 @@ export function VendorDetailPage() {
       }
     >
       {message ? (
-        <p className="notice" role="status">
+        <p className="banner success" role="status">
           {message}
         </p>
       ) : null}
@@ -951,17 +1019,17 @@ export function VendorDetailPage() {
         <Metric
           label="Payment account"
           value={titleCase(vendor.paymentProvisioning)}
-          note="Operational gate"
+          note="Must be active before dispatch"
         />
         <Metric
           label="Orders"
           value={String(vendor._count.orders)}
-          note={`${vendor._count.customers} customers`}
+          note={`${vendor._count.customers} customers · ${money(orderVolumeMinor)} volume`}
         />
         <Metric
-          label="Dispatches"
-          value={String(vendor._count.dispatches)}
-          note={`${vendor._count.dispatchers} riders`}
+          label="Fleet"
+          value={String(vendor._count.dispatchers)}
+          note={`${availableFleet} available now`}
         />
         <Metric
           label="Projected earnings"
@@ -969,124 +1037,364 @@ export function VendorDetailPage() {
           note={vendor.finance.classification}
         />
       </div>
-      <div className="inline-actions vendor-detail-actions">
-        <a className="button secondary" href="#vendor-performance">Performance</a>
-        <a className="button secondary" href="#vendor-fleet">Fleet</a>
-        <a className="button secondary" href="#vendor-orders">Orders</a>
-        <a className="button secondary" href="#vendor-transactions">Transactions</a>
-        <button
-          className="button primary"
-          onClick={() => exportCsv(
-            `${vendor.businessName}-operational-export.csv`,
-            ['Record type', 'Reference', 'Status', 'Amount (NGN)', 'Created'],
-            [
-              ...vendor.recentOrders.map((row) => ['Order', row.publicReference, row.status, (row.amountMinor ?? 0) / 100, formatDate(row.createdAt)]),
-              ...vendor.recentTransactions.map((row) => ['Transaction', row.paymentReference ?? row.sourceReference, row.status, row.totalAmountMinor / 100, formatDate(row.createdAt)]),
-            ],
-          )}
+
+      <PageTabs
+        items={[
+          { id: 'overview', label: 'Overview', active: tab === 'overview', onSelect: () => setTab('overview') },
+          {
+            id: 'fleet',
+            label: `Fleet (${vendor.fleet.length})`,
+            active: tab === 'fleet',
+            onSelect: () => setTab('fleet'),
+          },
+          {
+            id: 'orders',
+            label: `Orders (${vendor.recentOrders.length})`,
+            active: tab === 'orders',
+            onSelect: () => setTab('orders'),
+          },
+          {
+            id: 'transactions',
+            label: `Transactions (${vendor.recentTransactions.length})`,
+            active: tab === 'transactions',
+            onSelect: () => setTab('transactions'),
+          },
+        ]}
+      />
+
+      {tab === 'overview' ? (
+        <>
+          <div className="analytics-grid">
+            <AnalyticsCard title="Order lifecycle" description="All orders for this vendor">
+              <DonutChart
+                centerLabel="orders"
+                centerValue={vendor._count.orders}
+                data={vendor.performance.orders.map((row) => ({
+                  label: titleCase(row.status),
+                  value: row._count._all,
+                }))}
+              />
+            </AnalyticsCard>
+            <AnalyticsCard title="Dispatch performance" description="Mode and completion posture">
+              <BarChart
+                data={vendor.performance.dispatches.map((row) => ({
+                  label: `${titleCase(row.mode)} · ${titleCase(row.status)}`,
+                  value: row._count._all,
+                }))}
+              />
+            </AnalyticsCard>
+          </div>
+          <div className="content-grid two-column">
+            <SectionCard
+              eyebrow="Provisioning"
+              title="Payment setup timeline"
+              description="Human-readable status for each wallet provisioning attempt."
+            >
+              {vendor.provisioningSagas.length ? (
+                <ol className="timeline">
+                  {vendor.provisioningSagas.map((saga) => (
+                    <li key={saga.id}>
+                      <StatusBadge value={saga.status} />
+                      <strong>
+                        {titleCase(saga.status)} · {saga.attempts} attempt
+                        {saga.attempts === 1 ? '' : 's'}
+                      </strong>
+                      <span>{formatDate(saga.updatedAt)}</span>
+                      {saga.lastErrorCode ? (
+                        <small>{provisioningMessage(saga.lastErrorCode)}</small>
+                      ) : (
+                        <small>No blocking error on this run.</small>
+                      )}
+                    </li>
+                  ))}
+                </ol>
+              ) : (
+                <p className="muted">No provisioning run yet.</p>
+              )}
+            </SectionCard>
+            <SectionCard
+              eyebrow="Finance"
+              title="Financial posture"
+              description="Projected settlement values from vendor settlement entries."
+            >
+              <dl className="review-details">
+                <div>
+                  <dt>Projected order value</dt>
+                  <dd>{money(vendor.finance.totalAmountMinor)}</dd>
+                </div>
+                <div>
+                  <dt>Projected earnings</dt>
+                  <dd>{money(vendor.finance.earningsMinor)}</dd>
+                </div>
+                <div>
+                  <dt>Outstanding fees</dt>
+                  <dd>{money(vendor.finance.outstandingFeeMinor)}</dd>
+                </div>
+                <div>
+                  <dt>Classification</dt>
+                  <dd>
+                    <StatusBadge value={vendor.finance.classification} />
+                  </dd>
+                </div>
+              </dl>
+            </SectionCard>
+          </div>
+        </>
+      ) : null}
+
+      {tab === 'fleet' ? (
+        <SectionCard
+          eyebrow="Fleet"
+          title="Drivers and vehicles"
+          description="Own-fleet riders linked to this vendor, including vehicle and provisioning status."
+          action={
+            <button
+              className="button secondary"
+              type="button"
+              onClick={() =>
+                exportCsv(
+                  `${vendor.businessName}-fleet.csv`,
+                  [
+                    'Driver',
+                    'Phone',
+                    'Vehicle',
+                    'Plate number',
+                    'City',
+                    'Availability',
+                    'Orders',
+                    'Provisioning',
+                  ],
+                  vendor.fleet.map((row) => [
+                    row.latestRevision
+                      ? `${row.latestRevision.firstName} ${row.latestRevision.lastName}`
+                      : 'Profile incomplete',
+                    row.latestRevision?.phone ?? '',
+                    [row.latestRevision?.vehicleBrand, row.latestRevision?.vehicleType]
+                      .filter(Boolean)
+                      .join(' '),
+                    row.latestRevision?.plateNumber ?? '',
+                    row.latestRevision?.city ?? '',
+                    row.availability ? 'Available' : 'Offline',
+                    row.totalOrdersPicked,
+                    row.riderProvisioningStatus,
+                  ]),
+                )
+              }
+            >
+              Export fleet
+            </button>
+          }
         >
-          Export activity
-        </button>
-      </div>
-      <div className="analytics-grid" id="vendor-performance">
-        <AnalyticsCard title="Order lifecycle" description="All orders for this vendor">
-          <DonutChart
-            centerLabel="orders"
-            centerValue={vendor._count.orders}
-            data={vendor.performance.orders.map((row) => ({ label: titleCase(row.status), value: row._count._all }))}
-          />
-        </AnalyticsCard>
-        <AnalyticsCard title="Dispatch performance" description="Mode and completion posture">
-          <BarChart data={vendor.performance.dispatches.map((row) => ({ label: `${titleCase(row.mode)} · ${titleCase(row.status)}`, value: row._count._all }))} />
-        </AnalyticsCard>
-      </div>
-      <div className="content-grid two-column">
-        <section className="review-section">
-          <h3>Provisioning timeline</h3>
-          {vendor.provisioningSagas.length ? (
-            <ol className="timeline">
-              {vendor.provisioningSagas.map((saga) => (
-                <li key={saga.id}>
-                  <StatusBadge value={saga.status} />
-                  <strong>{saga.attempts} attempts</strong>
-                  <span>{formatDate(saga.updatedAt)}</span>
-                  {saga.lastErrorCode ? <small>{provisioningMessage(saga.lastErrorCode)}</small> : null}
-                </li>
-              ))}
-            </ol>
+          {!vendor.fleet.length ? (
+            <EmptyState
+              title="No fleet members"
+              description="Approved riders and their vehicles will appear here."
+            />
           ) : (
-            <p className="muted">No provisioning run yet.</p>
+            <div className="table-panel">
+              <table aria-label="Vendor fleet">
+                <thead>
+                  <tr>
+                    <th>Driver</th>
+                    <th>Vehicle</th>
+                    <th>Location</th>
+                    <th>Availability</th>
+                    <th>Performance</th>
+                    <th>Account</th>
+                    <th />
+                  </tr>
+                </thead>
+                <tbody>
+                  {vendor.fleet.map((row) => (
+                    <tr key={row.id}>
+                      <td>
+                        <strong>
+                          {row.latestRevision
+                            ? `${row.latestRevision.firstName} ${row.latestRevision.lastName}`
+                            : 'Profile incomplete'}
+                        </strong>
+                        <small>{row.latestRevision?.phone ?? 'No phone'}</small>
+                      </td>
+                      <td>
+                        {[row.latestRevision?.vehicleBrand, row.latestRevision?.vehicleType]
+                          .filter(Boolean)
+                          .join(' ') || 'Not recorded'}
+                        <small>{row.latestRevision?.plateNumber ?? 'No plate number'}</small>
+                      </td>
+                      <td>
+                        {[row.latestRevision?.city, row.latestRevision?.state]
+                          .filter(Boolean)
+                          .join(', ') || 'Not recorded'}
+                      </td>
+                      <td>
+                        <StatusBadge value={row.availability ? 'AVAILABLE' : 'OFFLINE'} />
+                      </td>
+                      <td>
+                        {row.totalOrdersPicked} picked
+                        <small>{row._count.dispatches} dispatches</small>
+                      </td>
+                      <td>
+                        <StatusBadge value={row.riderProvisioningStatus} />
+                      </td>
+                      <td>
+                        {row.riderUserId ? (
+                          <Link className="text-link" to={`/p/rider/riders/${row.riderUserId}`}>
+                            Open rider
+                          </Link>
+                        ) : (
+                          '—'
+                        )}
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
           )}
-        </section>
-        <section className="review-section">
-          <h3>Financial posture</h3>
-          <dl className="review-details">
-            <div>
-              <dt>Projected order value</dt>
-              <dd>{money(vendor.finance.totalAmountMinor)}</dd>
+        </SectionCard>
+      ) : null}
+
+      {tab === 'orders' ? (
+        <SectionCard
+          eyebrow="Operations"
+          title="Recent orders"
+          description="Latest vendor orders (up to 50). Export includes the same rows."
+          action={
+            <button
+              className="button secondary"
+              type="button"
+              onClick={() =>
+                exportCsv(
+                  `${vendor.businessName}-orders.csv`,
+                  ['Reference', 'Source', 'Status', 'Payment', 'Amount', 'Created'],
+                  vendor.recentOrders.map((row) => [
+                    row.publicReference,
+                    row.source,
+                    row.status,
+                    row.paymentStatus,
+                    (row.amountMinor ?? 0) / 100,
+                    formatDate(row.createdAt),
+                  ]),
+                )
+              }
+            >
+              Export orders
+            </button>
+          }
+        >
+          {!vendor.recentOrders.length ? (
+            <EmptyState
+              title="No orders yet"
+              description="New and historical vendor orders will appear here."
+            />
+          ) : (
+            <div className="table-panel">
+              <table aria-label="Vendor orders">
+                <thead>
+                  <tr>
+                    <th>Reference</th>
+                    <th>Source</th>
+                    <th>Order status</th>
+                    <th>Payment</th>
+                    <th>Amount</th>
+                    <th>Created</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {vendor.recentOrders.map((row) => (
+                    <tr key={row.id}>
+                      <td>
+                        <strong>{row.publicReference}</strong>
+                      </td>
+                      <td>{titleCase(row.source)}</td>
+                      <td>
+                        <StatusBadge value={row.status} />
+                      </td>
+                      <td>
+                        <StatusBadge value={row.paymentStatus} />
+                      </td>
+                      <td>{money(row.amountMinor ?? 0, row.currency)}</td>
+                      <td>{formatDate(row.createdAt)}</td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
             </div>
-            <div>
-              <dt>Projected earnings</dt>
-              <dd>{money(vendor.finance.earningsMinor)}</dd>
+          )}
+        </SectionCard>
+      ) : null}
+
+      {tab === 'transactions' ? (
+        <SectionCard
+          eyebrow="Finance"
+          title="Recent transactions"
+          description="Settlement and order-payment activity (up to 50 rows)."
+          action={
+            <button
+              className="button secondary"
+              type="button"
+              onClick={() =>
+                exportCsv(
+                  `${vendor.businessName}-transactions.csv`,
+                  ['Reference', 'Source', 'Counterparty', 'Gross', 'Earnings', 'Status', 'Date'],
+                  vendor.recentTransactions.map((row) => [
+                    row.paymentReference ?? row.sourceReference,
+                    row.source,
+                    row.counterpartyName ?? '',
+                    row.totalAmountMinor / 100,
+                    row.earningsMinor / 100,
+                    row.status,
+                    formatDate(row.createdAt),
+                  ]),
+                )
+              }
+            >
+              Export transactions
+            </button>
+          }
+        >
+          {!vendor.recentTransactions.length ? (
+            <EmptyState
+              title="No transactions yet"
+              description="Settlement and order-payment activity will appear here."
+            />
+          ) : (
+            <div className="table-panel">
+              <table aria-label="Vendor transactions">
+                <thead>
+                  <tr>
+                    <th>Reference</th>
+                    <th>Source</th>
+                    <th>Counterparty</th>
+                    <th>Gross value</th>
+                    <th>Earnings</th>
+                    <th>Status</th>
+                    <th>Date</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {vendor.recentTransactions.map((row) => (
+                    <tr key={row.id}>
+                      <td>
+                        <strong>{row.paymentReference ?? row.sourceReference}</strong>
+                      </td>
+                      <td>{titleCase(row.source)}</td>
+                      <td>{row.counterpartyName ?? '—'}</td>
+                      <td>{money(row.totalAmountMinor, row.currency)}</td>
+                      <td>{money(row.earningsMinor, row.currency)}</td>
+                      <td>
+                        <StatusBadge value={row.status} />
+                      </td>
+                      <td>{formatDate(row.createdAt)}</td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
             </div>
-            <div>
-              <dt>Outstanding fees</dt>
-              <dd>{money(vendor.finance.outstandingFeeMinor)}</dd>
-            </div>
-            <div>
-              <dt>Classification</dt>
-              <dd>
-                <StatusBadge value={vendor.finance.classification} />
-              </dd>
-            </div>
-          </dl>
-        </section>
-      </div>
-      <section className="review-section" id="vendor-fleet">
-        <div className="section-heading-row">
-          <div><p className="eyebrow">Fleet</p><h2>Drivers and vehicles</h2></div>
-          <button className="button secondary" onClick={() => exportCsv(
-            `${vendor.businessName}-fleet.csv`,
-            ['Driver', 'Phone', 'Vehicle', 'Plate number', 'City', 'Availability', 'Orders', 'Provisioning'],
-            vendor.fleet.map((row) => [
-              row.latestRevision ? `${row.latestRevision.firstName} ${row.latestRevision.lastName}` : 'Profile incomplete',
-              row.latestRevision?.phone ?? '',
-              [row.latestRevision?.vehicleBrand, row.latestRevision?.vehicleType].filter(Boolean).join(' '),
-              row.latestRevision?.plateNumber ?? '', row.latestRevision?.city ?? '',
-              row.availability ? 'Available' : 'Offline', row.totalOrdersPicked,
-              row.riderProvisioningStatus,
-            ]),
-          )}>Export fleet</button>
-        </div>
-        {!vendor.fleet.length ? <EmptyState title="No fleet members" description="Approved riders and their vehicles will appear here." /> : (
-          <div className="table-panel"><table><thead><tr><th>Driver</th><th>Vehicle</th><th>Location</th><th>Availability</th><th>Performance</th><th>Account</th></tr></thead><tbody>
-            {vendor.fleet.map((row) => <tr key={row.id}>
-              <td><strong>{row.latestRevision ? `${row.latestRevision.firstName} ${row.latestRevision.lastName}` : 'Profile incomplete'}</strong><small>{row.latestRevision?.phone ?? 'No phone'}</small></td>
-              <td>{[row.latestRevision?.vehicleBrand, row.latestRevision?.vehicleType].filter(Boolean).join(' ') || 'Not recorded'}<small>{row.latestRevision?.plateNumber ?? 'No plate number'}</small></td>
-              <td>{[row.latestRevision?.city, row.latestRevision?.state].filter(Boolean).join(', ') || 'Not recorded'}</td>
-              <td><StatusBadge value={row.availability ? 'AVAILABLE' : 'OFFLINE'} /></td>
-              <td>{row.totalOrdersPicked} picked<small>{row._count.dispatches} dispatches</small></td>
-              <td><StatusBadge value={row.riderProvisioningStatus} /></td>
-            </tr>)}
-          </tbody></table></div>
-        )}
-      </section>
-      <section className="review-section" id="vendor-orders">
-        <div className="section-heading-row"><div><p className="eyebrow">Operations</p><h2>Recent orders</h2></div></div>
-        {!vendor.recentOrders.length ? <EmptyState title="No orders yet" description="New and historical vendor orders will appear here." /> : (
-          <div className="table-panel"><table><thead><tr><th>Reference</th><th>Source</th><th>Order status</th><th>Payment</th><th>Amount</th><th>Created</th></tr></thead><tbody>
-            {vendor.recentOrders.map((row) => <tr key={row.id}><td><strong>{row.publicReference}</strong></td><td>{titleCase(row.source)}</td><td><StatusBadge value={row.status} /></td><td><StatusBadge value={row.paymentStatus} /></td><td>{money(row.amountMinor ?? 0, row.currency)}</td><td>{formatDate(row.createdAt)}</td></tr>)}
-          </tbody></table></div>
-        )}
-      </section>
-      <section className="review-section" id="vendor-transactions">
-        <div className="section-heading-row"><div><p className="eyebrow">Finance</p><h2>Recent transactions</h2></div></div>
-        {!vendor.recentTransactions.length ? <EmptyState title="No transactions yet" description="Settlement and order-payment activity will appear here." /> : (
-          <div className="table-panel"><table><thead><tr><th>Reference</th><th>Source</th><th>Counterparty</th><th>Gross value</th><th>Earnings</th><th>Status</th><th>Date</th></tr></thead><tbody>
-            {vendor.recentTransactions.map((row) => <tr key={row.id}><td><strong>{row.paymentReference ?? row.sourceReference}</strong></td><td>{titleCase(row.source)}</td><td>{row.counterpartyName ?? '—'}</td><td>{money(row.totalAmountMinor, row.currency)}</td><td>{money(row.earningsMinor, row.currency)}</td><td><StatusBadge value={row.status} /></td><td>{formatDate(row.createdAt)}</td></tr>)}
-          </tbody></table></div>
-        )}
-      </section>
+          )}
+        </SectionCard>
+      ) : null}
+
       {stepUp ? <StepUpDialog close={() => setStepUp(false)} /> : null}
       {action ? (
         <ReasonModal
@@ -2268,15 +2576,6 @@ function ReviewDetailModal({
   );
 }
 
-function Metric({ label, value, note }: { label: string; value: string; note: string }) {
-  return (
-    <article className="metric">
-      <span>{label}</span>
-      <strong>{value}</strong>
-      <small>{note}</small>
-    </article>
-  );
-}
 function StatusTable({ title, rows }: { title: string; rows: Count[] }) {
   return (
     <section className="table-panel">

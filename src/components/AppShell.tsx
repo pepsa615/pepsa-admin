@@ -217,6 +217,18 @@ export function AppShell() {
   }, [platforms.data?.map((p) => p.key).join('|')]);
 
   useEffect(() => {
+    const assigned = platforms.data;
+    if (!assigned?.length) return;
+    setExpanded((prev) => {
+      const next = { ...prev };
+      for (const platform of assigned) {
+        if (next[platform.key] === undefined) next[platform.key] = true;
+      }
+      return next;
+    });
+  }, [platforms.data]);
+
+  useEffect(() => {
     if (activePlatformKey) {
       writeLastPath(activePlatformKey, location.pathname + location.search);
       setExpanded((prev) => ({ ...prev, [activePlatformKey]: true }));
@@ -231,8 +243,11 @@ export function AppShell() {
 
   const canShowPlatformItem = (platformKey: string, item: NavItem) => {
     if (item.permission && !auth.can(item.permission)) return false;
+    // Wait for destination capabilities so unsupported operations stay hidden.
+    if (capabilitiesByPlatform.loading && !capabilitiesByPlatform.data) return false;
     const caps = capabilitiesByPlatform.data?.[platformKey];
-    if (!caps) return auth.can(item.permission ?? '');
+    if (!caps) return Boolean(item.permission && auth.can(item.permission));
+    // If the adapter is unreachable, still show permitted links so operators can see errors.
     if (!caps.ok) return true;
     if (!item.operation) return true;
     return caps.operations.has(item.operation);

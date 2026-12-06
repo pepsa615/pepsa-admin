@@ -1,4 +1,5 @@
 import { useState } from 'react';
+import { Link } from 'react-router-dom';
 import { useAuth } from '../app/AuthContext.js';
 import {
   ChipList,
@@ -14,6 +15,7 @@ import {
 import { Page } from '../components/Page.js';
 import { StepUpDialog } from '../components/StepUpDialog.js';
 import { EmptyState, ErrorState, LoadingState, StatusBadge } from '../components/States.js';
+import { Metric, SectionCard } from '../components/ui.js';
 import { api } from '../core/api.js';
 import { criticalRequestMessage, executeCriticalOperation } from '../core/criticalOperation.js';
 import { formatDate } from '../core/format.js';
@@ -120,22 +122,23 @@ export function OrderOverviewPage() {
   const health = useAsync(() => api.operation<JsonRecord>(PLATFORM, 'fleet-health'), []);
   const pool = useAsync(() => api.operation<unknown>(PLATFORM, 'processing-pool'), []);
   const tasks = useAsync(() => api.operation<unknown>(PLATFORM, 'dispatch-tasks'), []);
-  const metrics = useAsync(() => api.operation<unknown>(PLATFORM, 'metrics-read'), []);
-  const loading = health.loading || pool.loading || tasks.loading || metrics.loading;
-  const error = health.error || pool.error || tasks.error || metrics.error;
+  const loading = health.loading || pool.loading || tasks.loading;
+  const error = health.error || pool.error || tasks.error;
   const poolCount = asRecords(pool.data).length;
   const taskCount = asRecords(tasks.data).length;
   const taskRows = asRecords(tasks.data);
+  const fleetStatus = scalar(health.data?.status ?? health.data?.state ?? 'ok');
   const taskStatuses = taskRows.reduce<Record<string, number>>((counts, row) => {
     const status = String(row.status ?? row.state ?? 'UNKNOWN').replaceAll('_', ' ');
     counts[status] = (counts[status] ?? 0) + 1;
     return counts;
   }, {});
+  const taskChartData = Object.entries(taskStatuses).map(([label, value]) => ({ label, value }));
   return (
     <Page
       eyebrow="Pepsa Order"
-      title="Order overview"
-      description="Fleet, processing pool, and dispatch posture through the pepsa-order admin contract."
+      title="Delivery operations overview"
+      description="Fleet health, orders in the processing pool, and dispatch tasks returned by the pepsa-order admin API."
     >
       {loading ? (
         <LoadingState />
@@ -146,40 +149,80 @@ export function OrderOverviewPage() {
             void health.reload();
             void pool.reload();
             void tasks.reload();
-            void metrics.reload();
           }}
         />
       ) : (
-        <><div className="metric-grid">
-          <article className="metric">
-            <span>Fleet health</span>
-            <strong>{scalar(health.data?.status ?? health.data?.state ?? 'ok')}</strong>
-            <small>Live fleet probe</small>
-          </article>
-          <article className="metric">
-            <span>Processing pool</span>
-            <strong>{poolCount}</strong>
-            <small>Visible rows</small>
-          </article>
-          <article className="metric">
-            <span>Dispatch tasks</span>
-            <strong>{taskCount}</strong>
-            <small>Visible rows</small>
-          </article>
-          <article className="metric">
-            <span>Metrics</span>
-            <strong>{metrics.data ? 'ready' : 'empty'}</strong>
-            <small>Prometheus scrape</small>
-          </article>
-        </div>
-        <div className="analytics-grid">
-          <AnalyticsCard title="Dispatch workload" description="Current task distribution">
-            <BarChart data={Object.entries(taskStatuses).map(([label, value]) => ({ label, value }))} />
-          </AnalyticsCard>
-          <AnalyticsCard title="Operational queue" description="Live rows by workload">
-            <DonutChart centerLabel="visible" centerValue={poolCount + taskCount} data={[{ label: 'Processing pool', value: poolCount }, { label: 'Dispatch tasks', value: taskCount, color: '#355e4a' }]} />
-          </AnalyticsCard>
-        </div></>
+        <>
+          <div className="metric-grid">
+            <Metric label="Fleet health" value={fleetStatus} note="Latest fleet-health response" />
+            <Metric
+              label="Processing pool"
+              value={poolCount}
+              note="Orders awaiting the next pipeline step"
+            />
+            <Metric
+              label="Dispatch tasks"
+              value={taskCount}
+              note="Tasks visible on the dispatch worklist"
+            />
+          </div>
+          <div className="analytics-grid">
+            <AnalyticsCard
+              title="Dispatch tasks by status"
+              description="Distribution of statuses on loaded dispatch tasks"
+            >
+              {taskChartData.length ? (
+                <BarChart data={taskChartData} />
+              ) : (
+                <p className="muted">No dispatch tasks loaded.</p>
+              )}
+            </AnalyticsCard>
+            <AnalyticsCard
+              title="Queue split"
+              description="Processing pool vs dispatch workload (row counts)"
+            >
+              <DonutChart
+                centerLabel="rows"
+                centerValue={poolCount + taskCount}
+                data={[
+                  { label: 'Processing pool', value: poolCount },
+                  { label: 'Dispatch tasks', value: taskCount, color: '#355e4a' },
+                ]}
+              />
+            </AnalyticsCard>
+          </div>
+          <SectionCard
+            eyebrow="Next steps"
+            title="Open operational queues"
+            description="Drill into each workload to review rows and run permitted actions."
+          >
+            <div className="attention-list">
+              <Link to="/p/pepsa-order/fleet">
+                <span className="attention-icon warning">→</span>
+                <div>
+                  <strong>Fleet</strong>
+                  <small>Fleet health is {fleetStatus.toLowerCase()}</small>
+                </div>
+              </Link>
+              <Link to="/p/pepsa-order/processing">
+                <span className="attention-icon warning">→</span>
+                <div>
+                  <strong>Processing pool</strong>
+                  <small>{poolCount} row{poolCount === 1 ? '' : 's'} in pool</small>
+                </div>
+                <b>{poolCount}</b>
+              </Link>
+              <Link to="/p/pepsa-order/dispatch">
+                <span className="attention-icon warning">→</span>
+                <div>
+                  <strong>Dispatch tasks</strong>
+                  <small>{taskCount} task{taskCount === 1 ? '' : 's'} loaded</small>
+                </div>
+                <b>{taskCount}</b>
+              </Link>
+            </div>
+          </SectionCard>
+        </>
       )}
     </Page>
   );

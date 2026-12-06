@@ -6,6 +6,7 @@ import { formatDate } from '../core/format.js';
 import { useAsync } from '../core/useAsync.js';
 import { useAuth } from '../app/AuthContext.js';
 import { StepUpDialog } from '../components/StepUpDialog.js';
+import { ConfirmDialog, SectionCard, TableToolbar } from '../components/ui.js';
 
 export function AdministratorsPage() {
   const auth = useAuth();
@@ -17,16 +18,17 @@ export function AdministratorsPage() {
   const [developmentToken, setDevelopmentToken] = useState('');
   const [resendingId, setResendingId] = useState('');
   const [stepUp, setStepUp] = useState(false);
-  const resend = async (administrator: Administrator) => {
-    const reason = window.prompt('Business reason for resending this invitation:');
-    if (!reason) return;
+  const [resendTarget, setResendTarget] = useState<Administrator>();
+  const resend = async (reason: string) => {
+    if (!resendTarget) return;
     setError('');
     setNotice('');
-    setResendingId(administrator.id);
+    setResendingId(resendTarget.id);
     try {
-      const result = await api.resendInvitation(administrator.id, reason);
+      const result = await api.resendInvitation(resendTarget.id, reason);
       setDevelopmentToken(result.developmentToken ?? '');
-      setNotice(`A new invitation was sent to ${administrator.email}.`);
+      setNotice(`A new invitation was sent to ${resendTarget.email}.`);
+      setResendTarget(undefined);
     } catch (cause) {
       setError(cause instanceof Error ? cause.message : 'Could not resend invitation');
     } finally {
@@ -52,9 +54,9 @@ export function AdministratorsPage() {
   };
   return (
     <Page
-      eyebrow="Identity & access"
+      eyebrow="Settings · Team"
       title="Administrators"
-      description="Every administrator has explicit, expiring, platform-scoped access."
+      description="People who can sign in to Pepsa Admin. Access is always explicit — platform memberships, roles, and optional expiry dates are assigned per person."
       action={
         <div className="inline-actions">
           {auth.can('admin.access.manage') && (
@@ -70,19 +72,20 @@ export function AdministratorsPage() {
         </div>
       }
     >
-      {developmentToken && (
-        <div className="state-card" role="status">
-          <strong>Development invitation token</strong>
+      {developmentToken ? (
+        <SectionCard
+          eyebrow="Development only"
+          title="Invitation token"
+          description="Production delivers this token through your configured verified email service. Copy it only in non-production environments."
+        >
           <code>{developmentToken}</code>
-          <span>Production sends this token through the configured verified delivery service.</span>
-        </div>
-      )}
-      {notice && (
-        <div className="state-card" role="status">
-          <strong>Invitation sent</strong>
-          <span>{notice}</span>
-        </div>
-      )}
+        </SectionCard>
+      ) : null}
+      {notice ? (
+        <p className="banner success" role="status">
+          {notice}
+        </p>
+      ) : null}
       {error && !inviting && <div className="form-error">{error}</div>}
       {administrators.loading ? (
         <LoadingState />
@@ -90,17 +93,25 @@ export function AdministratorsPage() {
         <ErrorState error={administrators.error} retry={administrators.reload} />
       ) : !administrators.data?.length ? (
         <EmptyState
-          title="No administrators"
-          description="Invite your first internal administrator."
+          title="No administrators yet"
+          description="Invite colleagues who need control-plane or product access. Each person receives a secure invitation and must enroll MFA before sensitive actions."
+          action={
+            auth.can('admin.users.manage')
+              ? { label: 'Invite administrator', onClick: () => setInviting(true) }
+              : undefined
+          }
         />
       ) : (
         <div className="table-panel">
+          <TableToolbar
+            summary={`${administrators.data.length} administrator${administrators.data.length === 1 ? '' : 's'}`}
+          />
           <table aria-label="Administrator directory">
             <thead>
               <tr>
-                <th>Administrator</th>
+                <th>Name</th>
                 <th>Status</th>
-                <th>Platforms</th>
+                <th>Platform access</th>
                 <th>Roles</th>
                 <th>Last sign-in</th>
                 <th />
@@ -129,7 +140,7 @@ export function AdministratorsPage() {
                         <button
                           className="text-link"
                           disabled={resendingId === admin.id}
-                          onClick={() => void resend(admin)}
+                          onClick={() => setResendTarget(admin)}
                         >
                           {resendingId === admin.id ? 'Reinviting…' : 'Reinvite'}
                         </button>
@@ -158,7 +169,10 @@ export function AdministratorsPage() {
             <header>
               <div>
                 <p className="eyebrow">New administrator</p>
-                <h2>Invite secure access</h2>
+                <h2>Invite to Pepsa Admin</h2>
+                <p className="modal-description">
+                  They will receive an email invitation. Assign platforms and roles after they accept.
+                </p>
               </div>
               <button type="button" className="icon-control" onClick={() => setInviting(false)}>
                 ×
@@ -196,6 +210,18 @@ export function AdministratorsPage() {
           }}
         />
       )}
+      {resendTarget ? (
+        <ConfirmDialog
+          open
+          title="Resend invitation"
+          description={`Send a new invitation email to ${resendTarget.email}. The previous link may stop working.`}
+          confirmLabel="Resend invitation"
+          busy={resendingId === resendTarget.id}
+          error={error && !inviting ? error : undefined}
+          onClose={() => setResendTarget(undefined)}
+          onConfirm={(reason) => resend(reason)}
+        />
+      ) : null}
       {stepUp && <StepUpDialog close={() => setStepUp(false)} />}
     </Page>
   );
@@ -304,6 +330,9 @@ function ManageAccessDialog({
           <div>
             <p className="eyebrow">Access lifecycle</p>
             <h2>Manage {administrator.name}</h2>
+            <p className="modal-description">
+              Changes are audited. Use one business reason for all actions in this session.
+            </p>
           </div>
           <button type="button" className="icon-control" onClick={close}>
             ×

@@ -1,4 +1,5 @@
 import type { ReactNode } from 'react';
+
 export function Page({
   eyebrow,
   title,
@@ -15,14 +16,14 @@ export function Page({
   return (
     <section className="page">
       <header className="page-heading">
-        <div>
-          {eyebrow && <p className="eyebrow">{eyebrow}</p>}
+        <div className="page-heading-copy">
+          {eyebrow ? <p className="eyebrow">{eyebrow}</p> : null}
           <h1>{title}</h1>
-          {description && <p className="page-description">{description}</p>}
+          {description ? <p className="page-description">{description}</p> : null}
         </div>
-        {action}
+        {action ? <div className="page-heading-actions">{action}</div> : null}
       </header>
-      {children}
+      <div className="page-body">{children}</div>
     </section>
   );
 }

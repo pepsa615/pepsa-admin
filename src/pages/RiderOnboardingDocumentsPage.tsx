@@ -4,6 +4,7 @@ import { Page } from '../components/Page.js';
 import { StepUpDialog } from '../components/StepUpDialog.js';
 import { WordDocumentEditor } from '../components/WordDocumentEditor.js';
 import { EmptyState, ErrorState, LoadingState } from '../components/States.js';
+import { ConfirmDialog, PageTabs, SectionCard } from '../components/ui.js';
 import { api } from '../core/api.js';
 import { useAsync } from '../core/useAsync.js';
 import { INDEMNITY_HTML, INDEMNITY_TITLE } from '../content/indemnity.js';
@@ -22,11 +23,11 @@ type OnboardingDocument = {
   updatedAt?: string;
 };
 
-const TABS: Array<{ key: DocumentKey; label: string }> = [
-  { key: 'PRIVACY', label: 'Privacy policy' },
-  { key: 'INDEMNITY', label: 'Indemnity' },
-  { key: 'TERMS', label: 'Terms' },
-  { key: 'SLIDDERS', label: 'Welcome slides' },
+const TABS: Array<{ id: DocumentKey; label: string }> = [
+  { id: 'PRIVACY', label: 'Privacy policy' },
+  { id: 'INDEMNITY', label: 'Indemnity' },
+  { id: 'TERMS', label: 'Terms' },
+  { id: 'SLIDDERS', label: 'Welcome slides' },
 ];
 
 function unwrapDocuments(value: unknown): OnboardingDocument[] {
@@ -63,6 +64,7 @@ export function RiderOnboardingDocumentsPage() {
   const [error, setError] = useState('');
   const [saving, setSaving] = useState(false);
   const [stepUp, setStepUp] = useState(false);
+  const [confirmSave, setConfirmSave] = useState(false);
 
   const selected = documents.find((doc) => doc.key === activeKey) ?? null;
 
@@ -75,11 +77,8 @@ export function RiderOnboardingDocumentsPage() {
     setError('');
   }, [selected?.key, selected?.updatedAt]);
 
-  const save = async () => {
+  const save = async (reason: string) => {
     if (!canManage) return;
-    const reason = window.prompt('Reason for updating this onboarding document');
-    if (!reason?.trim()) return;
-
     setSaving(true);
     setError('');
     setMessage('');
@@ -100,10 +99,16 @@ export function RiderOnboardingDocumentsPage() {
         slidesJson,
       });
       const doc = unwrapDocument(saved);
-      setMessage(doc ? `${doc.title} saved.` : 'Document saved.');
+      setMessage(
+        doc
+          ? `“${doc.title}” is live in the Rider onboarding flow.`
+          : 'Document saved and published to Rider onboarding.',
+      );
+      setConfirmSave(false);
       await list.reload();
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Failed to save document');
+      throw err;
     } finally {
       setSaving(false);
     }
@@ -153,43 +158,55 @@ export function RiderOnboardingDocumentsPage() {
     );
   };
 
+  const activeTab = TABS.find((tab) => tab.id === activeKey);
+
   return (
     <Page
-      eyebrow="Rider"
+      eyebrow="Rider · Onboarding"
       title="Onboarding documents"
-      description="Edit privacy, indemnity, terms, and welcome slides shown in the Rider app. Content is published immediately to onboarding screens."
+      description="Legal copy and welcome slides shown in the Rider app during signup. Saving publishes immediately — riders see changes on their next onboarding screen."
       action={
-        <button className="button secondary" onClick={() => setStepUp(true)}>
+        <button className="button secondary" type="button" onClick={() => setStepUp(true)}>
           Verify MFA
         </button>
       }
     >
-      {message ? <p className="banner success">{message}</p> : null}
-      {error ? <p className="banner danger">{error}</p> : null}
+      {message ? (
+        <p className="banner success" role="status">
+          {message}
+        </p>
+      ) : null}
+      {error && !confirmSave ? <p className="banner danger">{error}</p> : null}
 
       {list.loading ? (
-        <LoadingState />
+        <LoadingState label="Loading documents" />
       ) : list.error ? (
         <ErrorState error={list.error} retry={list.reload} />
       ) : !documents.length ? (
         <EmptyState
           title="No onboarding documents"
-          description="Rider backend has not seeded onboarding templates yet."
+          description="The Rider backend has not seeded onboarding templates yet. Once seeded, you can edit content here."
         />
       ) : (
-        <div className="table-panel">
-          <div className="inline-actions" style={{ flexWrap: 'wrap', marginBottom: 12 }}>
-            {TABS.map((tab) => (
-              <button
-                key={tab.key}
-                type="button"
-                className={`button ${activeKey === tab.key ? 'primary' : 'secondary'}`}
-                onClick={() => setActiveKey(tab.key)}
-              >
-                {tab.label}
-              </button>
-            ))}
-          </div>
+        <SectionCard
+          title={activeTab?.label ?? 'Document'}
+          description="Switch tabs to edit each document. Use Load template for starter legal copy."
+          action={
+            selected?.updatedAt ? (
+              <small className="muted">
+                Updated {new Date(selected.updatedAt).toLocaleString()}
+                {selected.updatedBy ? ` · ${selected.updatedBy}` : ''}
+              </small>
+            ) : null
+          }
+        >
+          <PageTabs
+            items={TABS.map((tab) => ({
+              ...tab,
+              active: tab.id === activeKey,
+              onSelect: () => setActiveKey(tab.id),
+            }))}
+          />
 
           <label className="stack-field">
             <span>Title</span>
@@ -202,7 +219,7 @@ export function RiderOnboardingDocumentsPage() {
 
           {activeKey === 'SLIDDERS' ? (
             <label className="stack-field">
-              <span>Slides JSON template</span>
+              <span>Slides (JSON)</span>
               <textarea
                 className="word-slides-json"
                 value={slidesText}
@@ -232,19 +249,29 @@ export function RiderOnboardingDocumentsPage() {
               type="button"
               className="button primary"
               disabled={!canManage || saving || !title.trim()}
-              onClick={() => void save()}
+              onClick={() => setConfirmSave(true)}
             >
-              {saving ? 'Saving…' : 'Save document'}
+              {saving ? 'Saving…' : 'Save & publish'}
             </button>
           </div>
-          {selected?.updatedAt ? (
-            <p className="muted" style={{ marginTop: 12 }}>
-              Last updated {new Date(selected.updatedAt).toLocaleString()}
-              {selected.updatedBy ? ` by ${selected.updatedBy}` : ''}
-            </p>
-          ) : null}
-        </div>
+        </SectionCard>
       )}
+
+      {confirmSave ? (
+        <ConfirmDialog
+          open
+          title="Save & publish"
+          description={`Publish changes to “${title.trim()}” in the Rider app. This is immediate and audited.`}
+          confirmLabel="Save & publish"
+          busy={saving}
+          error={error}
+          onClose={() => {
+            setConfirmSave(false);
+            setError('');
+          }}
+          onConfirm={(reason) => save(reason)}
+        />
+      ) : null}
 
       {stepUp ? <StepUpDialog close={() => setStepUp(false)} /> : null}
     </Page>

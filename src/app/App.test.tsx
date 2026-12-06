@@ -209,9 +209,7 @@ describe('admin authentication boundary', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Verify and sign in' }));
     expect(await screen.findByRole('heading', { name: 'Save your recovery codes' })).toBeVisible();
     fireEvent.click(screen.getByRole('button', { name: 'I saved these codes' }));
-    expect(
-      await screen.findByRole('heading', { name: 'Good operational visibility starts here.' }),
-    ).toBeVisible();
+    expect(await screen.findByRole('heading', { name: 'Home' })).toBeVisible();
   });
 
   it('shows only assigned and destination-supported platform navigation', async () => {

@@ -2,7 +2,8 @@ import { useState, type FormEvent, type ReactNode } from 'react';
 import { useAuth } from '../app/AuthContext.js';
 import { Page } from '../components/Page.js';
 import { StepUpDialog } from '../components/StepUpDialog.js';
-import { ErrorState, LoadingState, StatusBadge } from '../components/States.js';
+import { EmptyState, ErrorState, LoadingState, StatusBadge } from '../components/States.js';
+import { SectionCard } from '../components/ui.js';
 import { api, type Platform } from '../core/api.js';
 import { useAsync } from '../core/useAsync.js';
 
@@ -17,37 +18,50 @@ export function PlatformsPage() {
   const [stepUp, setStepUp] = useState(false);
   if (platforms.loading) return <LoadingState label="Loading platforms" />;
   if (platforms.error) return <ErrorState error={platforms.error} retry={platforms.reload} />;
+  const items = platforms.data ?? [];
   return (
     <Page
-      eyebrow="Registry"
-      title="Connected platforms"
-      description="Independent Pepsa products connected through versioned, signed integration contracts. Staging vs production isolation is by deploy host."
+      eyebrow="Settings · Registry"
+      title="Platforms"
+      description="Each Pepsa product connects here through a versioned, signed adapter. Production and staging are isolated by deploy host — enable or disable control-plane access per environment."
       action={
         auth.can('admin.platforms.manage') ? (
           <div className="inline-actions">
-            <button className="button secondary" onClick={() => setStepUp(true)}>
+            <button className="button secondary" type="button" onClick={() => setStepUp(true)}>
               Verify MFA
             </button>
-            <button className="button primary" onClick={() => setCreating(true)}>
+            <button className="button primary" type="button" onClick={() => setCreating(true)}>
               Register platform
             </button>
           </div>
         ) : undefined
       }
     >
-      <div className="platform-grid">
-        {platforms.data?.map((platform) => (
-          <PlatformCard
-            key={platform.id}
-            platform={platform}
-            manage={auth.can('admin.platforms.manage')}
-            edit={() => setEditing(platform)}
-            rotateCredentials={() => setRotating(platform)}
-            completed={platforms.reload}
-            requestStepUp={() => setStepUp(true)}
-          />
-        ))}
-      </div>
+      {!items.length ? (
+        <EmptyState
+          title="No platforms registered"
+          description="Register a platform to connect a Pepsa product to this control plane. You need the platform key, adapter type, and a documented business reason."
+          action={
+            auth.can('admin.platforms.manage')
+              ? { label: 'Register platform', onClick: () => setCreating(true) }
+              : undefined
+          }
+        />
+      ) : (
+        <div className="platform-grid">
+          {items.map((platform) => (
+            <PlatformCard
+              key={platform.id}
+              platform={platform}
+              manage={auth.can('admin.platforms.manage')}
+              edit={() => setEditing(platform)}
+              rotateCredentials={() => setRotating(platform)}
+              completed={platforms.reload}
+              requestStepUp={() => setStepUp(true)}
+            />
+          ))}
+        </div>
+      )}
       {creating && <CreatePlatform close={() => setCreating(false)} completed={platforms.reload} />}
       {editing && (
         <EditPlatform
@@ -91,7 +105,9 @@ function PlatformCard({
         : Promise.resolve({ status: 'disabled', checkedAt: new Date().toISOString() }),
     [platform.key, production?.status],
   );
+  const [envError, setEnvError] = useState('');
   const setEnv = async (status: 'ACTIVE' | 'DISABLED') => {
+    setEnvError('');
     try {
       await api.setPlatformEnvironmentStatus(platform.id, 'production', {
         status,
@@ -104,85 +120,96 @@ function PlatformCard({
     } catch (cause) {
       const text = message(cause);
       if (/step.?up|MFA|428/i.test(text)) requestStepUp();
-      window.alert(text);
+      setEnvError(text);
     }
   };
   return (
-    <article className="platform-card">
-      <header>
-        <img src="/pepsa-mark.svg" alt="" />
+    <SectionCard
+      eyebrow={platform.key}
+      title={platform.name}
+      description={platform.description || 'No description provided.'}
+      action={
         <StatusBadge value={health.data?.status ?? (health.loading ? 'checking' : 'unavailable')} />
-      </header>
-      <h2>{platform.name}</h2>
-      <p>{platform.description}</p>
-      <dl>
+      }
+      className="platform-card"
+    >
+      <dl className="review-details">
         <div>
-          <dt>Status</dt>
-          <dd>{platform.status}</dd>
+          <dt>Registry status</dt>
+          <dd>
+            <StatusBadge value={platform.status} />
+          </dd>
         </div>
         <div>
           <dt>Adapter</dt>
           <dd>Versioned HTTP · v1</dd>
         </div>
         <div>
-          <dt>Deploy environment</dt>
+          <dt>Environments</dt>
           <dd>
             {platform.environments.length
               ? platform.environments.map(({ key, status }) => `${key}: ${status}`).join(' · ')
-              : 'missing'}{' '}
-            (host-scoped)
+              : 'None configured'}{' '}
+            <small className="muted">(host-scoped)</small>
           </dd>
         </div>
-        <div>
-          <dt>Isolation</dt>
-          <dd>Staging vs production by separate admin deploy</dd>
-        </div>
       </dl>
+      {envError ? <p className="form-error">{envError}</p> : null}
       {manage && (
-        <footer className="inline-actions">
-          <button className="button secondary" onClick={edit}>
-            Edit
+        <footer className="inline-actions" style={{ marginTop: 12 }}>
+          <button className="button secondary" type="button" onClick={edit}>
+            Edit details
           </button>
-          <button className="button secondary" onClick={rotateCredentials}>
+          <button className="button secondary" type="button" onClick={rotateCredentials}>
             Rotate credentials
           </button>
           {production && production.status !== 'ACTIVE' ? (
-            <button className="button primary" onClick={() => void setEnv('ACTIVE')}>
-              Enable production env
+            <button className="button primary" type="button" onClick={() => void setEnv('ACTIVE')}>
+              Enable production
             </button>
           ) : null}
           {production?.status === 'ACTIVE' &&
           (platform.key === 'pepsa-order' || platform.key === 'pepsa-payment') ? (
-            <button className="button danger" onClick={() => void setEnv('DISABLED')}>
-              Disable production env
+            <button className="button danger" type="button" onClick={() => void setEnv('DISABLED')}>
+              Disable production
             </button>
           ) : null}
         </footer>
       )}
-    </article>
+    </SectionCard>
   );
 }
 
 function ModalForm({
   title,
   eyebrow,
+  description,
   close,
   submit,
   children,
 }: {
   title: string;
   eyebrow: string;
+  description?: string;
   close(): void;
   submit(event: FormEvent<HTMLFormElement>): void;
   children: ReactNode;
 }) {
   return (
-    <div className="modal-backdrop">
-      <form className="modal" role="dialog" aria-modal="true" aria-label={title} onSubmit={submit}>
+    <div className="modal-backdrop" role="presentation" onClick={close}>
+      <form
+        className="modal"
+        role="dialog"
+        aria-modal="true"
+        aria-label={title}
+        onSubmit={submit}
+        onClick={(event) => event.stopPropagation()}
+      >
         <header>
           <div>
             <p className="eyebrow">{eyebrow}</p>
             <h2>{title}</h2>
+            {description ? <p className="modal-description">{description}</p> : null}
           </div>
           <button type="button" className="icon-control" onClick={close}>
             ×
@@ -215,19 +242,26 @@ function CreatePlatform({ close, completed }: { close(): void; completed(): Prom
     }
   };
   return (
-    <ModalForm title="Register platform" eyebrow="Platform registry" close={close} submit={submit}>
+    <ModalForm
+      title="Register platform"
+      eyebrow="Platform registry"
+      description="Creates a registry entry and staging environment. Production access is enabled separately after credentials are configured."
+      close={close}
+      submit={submit}
+    >
       {error && <div className="form-error">{error}</div>}
       <label>
         Platform key
         <input name="key" pattern="[a-z0-9-]+" placeholder="business-as-a-service" required />
+        <small>Lowercase letters, numbers, and hyphens only.</small>
       </label>
       <label>
-        Name
+        Display name
         <input name="name" required />
       </label>
       <label>
         Description
-        <textarea name="description" />
+        <textarea name="description" placeholder="What this product does in the admin." />
       </label>
       <label>
         Adapter type
@@ -235,10 +269,13 @@ function CreatePlatform({ close, completed }: { close(): void; completed(): Prom
       </label>
       <label>
         Business reason
-        <textarea name="reason" minLength={8} required />
+        <textarea name="reason" minLength={8} required placeholder="Why this platform is being registered." />
       </label>
       <footer>
-        <button className="button primary">Register</button>
+        <button type="button" className="button secondary" onClick={close}>
+          Cancel
+        </button>
+        <button className="button primary">Register platform</button>
       </footer>
     </ModalForm>
   );
@@ -275,12 +312,13 @@ function EditPlatform({
     <ModalForm
       title={`Edit ${platform.name}`}
       eyebrow="Platform registry"
+      description="Updates display metadata and registry status. Environment toggles stay on the platform card."
       close={close}
       submit={submit}
     >
       {error && <div className="form-error">{error}</div>}
       <label>
-        Name
+        Display name
         <input name="name" defaultValue={platform.name} required />
       </label>
       <label>
@@ -288,7 +326,7 @@ function EditPlatform({
         <textarea name="description" defaultValue={platform.description} />
       </label>
       <label>
-        Status
+        Registry status
         <select name="status" defaultValue={platform.status}>
           <option>ACTIVE</option>
           <option>DEGRADED</option>
@@ -300,6 +338,9 @@ function EditPlatform({
         <textarea name="reason" minLength={8} required />
       </label>
       <footer>
+        <button type="button" className="button secondary" onClick={close}>
+          Cancel
+        </button>
         <button className="button primary">Save changes</button>
       </footer>
     </ModalForm>
@@ -334,15 +375,16 @@ function RotateCredentials({
   };
   return (
     <ModalForm
-      title={`Rotate ${platform.name} credentials`}
+      title={`Rotate credentials · ${platform.name}`}
       eyebrow="Dual-control operation"
+      description="Point the platform at a new secret-manager reference. An approved request is required — raw credentials are never accepted."
       close={close}
       submit={submit}
     >
       {error && <div className="form-error">{error}</div>}
       <p className="muted">
-        Create and obtain approval for action <code>platform.credentials.rotate</code> with a
-        payload containing this exact secret reference. Raw credentials are never accepted.
+        Create and obtain approval for action <code>platform.credentials.rotate</code> with a payload
+        containing this exact secret reference.
       </p>
       <label>
         New secret-manager reference
@@ -362,6 +404,9 @@ function RotateCredentials({
         <textarea name="reason" minLength={8} required />
       </label>
       <footer>
+        <button type="button" className="button secondary" onClick={close}>
+          Cancel
+        </button>
         <button className="button primary">Rotate reference</button>
       </footer>
     </ModalForm>

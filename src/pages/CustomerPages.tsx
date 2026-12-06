@@ -7,6 +7,7 @@ import { api } from '../core/api.js';
 import { criticalRequestMessage, executeCriticalOperation } from '../core/criticalOperation.js';
 import { useAsync } from '../core/useAsync.js';
 import { AnalyticsCard, BarChart, DonutChart } from '../components/Analytics.js';
+import { ConfirmDialog } from '../components/ui.js';
 
 const PLATFORM = 'customer';
 type CustomerSummary = {
@@ -98,7 +99,11 @@ export function CustomerOverviewPage() {
     return counts;
   }, {});
   return (
-    <Page eyebrow="Customer" title="Customer overview" description="Account, KYC, and delivery activity across the customer platform.">
+    <Page
+      eyebrow="Customer"
+      title="Customer overview"
+      description="Headline counts from the customer directory API—active accounts, KYC posture, and order volume."
+    >
       {list.loading ? <LoadingState /> : list.error ? <ErrorState error={list.error} retry={list.reload} /> : <>
         <div className="metric-grid">
           <article className="metric"><span>Customers</span><strong>{customers.length}</strong><small>Visible production accounts</small></article>
@@ -134,7 +139,7 @@ export function CustomerDirectoryPage() {
     <Page
       eyebrow="Customer operations"
       title="Customers"
-      description="Search by customer name, email, or phone. Internal references are kept secondary."
+      description="Find a customer by name, email, or phone, then open their profile for deliveries, wallet activity, and sessions."
     >
       <div className="filter-bar">
         <label>
@@ -152,8 +157,12 @@ export function CustomerDirectoryPage() {
         <ErrorState error={list.error} retry={list.reload} />
       ) : !list.data?.items.length ? (
         <EmptyState
-          title="No customers found"
-          description="Try another name, phone number, or email address."
+          title={search.trim() ? 'No customers match your search' : 'No customers yet'}
+          description={
+            search.trim()
+              ? 'Try another name, phone number, or email address.'
+              : 'Customer accounts appear here after people register on the consumer app.'
+          }
         />
       ) : (
         <div className="table-panel">
@@ -214,25 +223,29 @@ export function CustomerDetailPage() {
     [userId],
   );
   const [message, setMessage] = useState('');
-  const changeStatus = async () => {
+  const [statusDialogOpen, setStatusDialogOpen] = useState(false);
+  const [statusError, setStatusError] = useState('');
+  const changeStatus = async (reason: string) => {
     if (!detail.data) return;
-    const reason = window.prompt(
-      `Reason for ${detail.data.isActive ? 'deactivating' : 'reactivating'} this customer`,
-    );
-    if (!reason || reason.trim().length < 5) return;
-    const outcome = await executeCriticalOperation({
-      platformKey: PLATFORM,
-      operation: 'customer-status',
-      reason,
-      payload: { userId, active: !detail.data.isActive },
-      requesterId: auth.session?.user.id,
-    });
-    setMessage(
-      outcome.status === 'requested'
-        ? criticalRequestMessage('customer-status')
-        : 'Customer status updated.',
-    );
-    if (outcome.status === 'executed') await detail.reload();
+    setStatusError('');
+    try {
+      const outcome = await executeCriticalOperation({
+        platformKey: PLATFORM,
+        operation: 'customer-status',
+        reason,
+        payload: { userId, active: !detail.data.isActive },
+        requesterId: auth.session?.user.id,
+      });
+      setMessage(
+        outcome.status === 'requested'
+          ? criticalRequestMessage('customer-status')
+          : 'Customer status updated.',
+      );
+      setStatusDialogOpen(false);
+      if (outcome.status === 'executed') await detail.reload();
+    } catch (cause) {
+      setStatusError(cause instanceof Error ? cause.message : 'Status change failed');
+    }
   };
   const customer = detail.data;
   const completedOrders =
@@ -241,8 +254,8 @@ export function CustomerDetailPage() {
   return (
     <Page
       eyebrow="Customer operations"
-      title="Customer details"
-      description="Review identity, account health, deliveries, payments, sessions, and administrative activity."
+      title={customer?.fullName ?? 'Customer details'}
+      description="Identity, verification, deliveries, Pepsa Pay wallet, active sessions, and admin audit history."
     >
       {message ? <p className="banner success">{message}</p> : null}
       {detail.loading ? (
@@ -279,12 +292,30 @@ export function CustomerDetailPage() {
               <button
                 className={customer.isActive ? 'button danger' : 'button primary'}
                 disabled={!auth.can('customer.customers.manage')}
-                onClick={() => void changeStatus()}
+                onClick={() => {
+                  setStatusError('');
+                  setStatusDialogOpen(true);
+                }}
               >
                 {customer.isActive ? 'Deactivate customer' : 'Reactivate customer'}
               </button>
             </div>
           </section>
+          <ConfirmDialog
+            open={statusDialogOpen}
+            title={customer.isActive ? 'Deactivate customer' : 'Reactivate customer'}
+            description={
+              customer.isActive
+                ? 'This blocks the customer from signing in until an administrator reactivates the account.'
+                : 'This restores sign-in access for the customer account.'
+            }
+            confirmLabel={customer.isActive ? 'Deactivate' : 'Reactivate'}
+            danger={customer.isActive}
+            minReasonLength={5}
+            error={statusError}
+            onClose={() => setStatusDialogOpen(false)}
+            onConfirm={(reason) => void changeStatus(reason)}
+          />
 
           <div className="customer-stat-grid">
             <article className="customer-stat">
@@ -491,7 +522,7 @@ export function CustomerDetailPage() {
                     <dd>{humanize(customer.gender)}</dd>
                   </div>
                   <div>
-                    <dt>Customer ID</dt>
+                    <dt>Internal user ID</dt>
                     <dd className="customer-reference">{customer.id}</dd>
                   </div>
                 </dl>
