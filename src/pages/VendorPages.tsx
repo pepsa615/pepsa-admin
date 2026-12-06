@@ -1,14 +1,15 @@
 import { useMemo, useState } from 'react';
-import { useNavigate, useParams } from 'react-router-dom';
+import { Link, useNavigate, useParams } from 'react-router-dom';
 import { Page } from '../components/Page.js';
 import { ReasonModal } from '../components/OpsUi.js';
 import { StepUpDialog } from '../components/StepUpDialog.js';
 import { EmptyState, ErrorState, LoadingState, StatusBadge } from '../components/States.js';
+import { SectionCard } from '../components/ui.js';
 import { api } from '../core/api.js';
 import { criticalRequestMessage, executeCriticalOperation } from '../core/criticalOperation.js';
 import { formatDate, formatMoney, titleCase } from '../core/format.js';
 import { useAsync } from '../core/useAsync.js';
-import { AnalyticsCard, BarChart, DonutChart } from '../components/Analytics.js';
+import { AnalyticsCard, BarChart, DonutChart, TrendBars } from '../components/Analytics.js';
 
 const PLATFORM = 'vendor';
 
@@ -109,6 +110,24 @@ type VendorDetail = VendorRow & {
     }>;
     dispatches: Array<{ mode: string; status: string; _count: { _all: number } }>;
   };
+  recentOrders: Array<{
+    id: string; publicReference: string; source: string; status: string;
+    paymentStatus: string; deliveryStatus: string; amountMinor?: number;
+    currency: string; createdAt: string; updatedAt: string;
+  }>;
+  recentTransactions: Array<{
+    id: string; source: string; sourceReference: string; counterpartyName?: string;
+    totalAmountMinor: number; earningsMinor: number; currency: string; status: string;
+    paymentReference?: string; createdAt: string; completedAt?: string;
+  }>;
+  fleet: Array<{
+    id: string; status: string; availability: boolean; totalOrdersPicked: number;
+    riderUserId?: string; riderProvisioningStatus: string; riderAccountStatus?: string;
+    riderLastSyncedAt?: string; updatedAt: string; _count: { dispatches: number };
+    latestRevision?: { firstName: string; lastName: string; phone: string; city: string;
+      state: string; engagementType: string; vehicleType: string; vehicleBrand?: string;
+      plateNumber?: string; revenueSharePct: string | number };
+  }>;
   _count: VendorRow['_count'] & { inboundManifests: number; customers: number; users: number };
 };
 type WorkbenchBase = {
@@ -408,14 +427,22 @@ function exportCsv(filename: string, headings: string[], rows: Array<Array<strin
   URL.revokeObjectURL(link.href);
 }
 
+function provisioningMessage(value?: string) {
+  if (!value) return 'No issue recorded';
+  if (value.includes('NINE_PSB')) return 'The payment provider rejected account creation. Review provider configuration or retry after confirmation.';
+  if (value.includes('IDEMPOTENCY') || value.includes('wallet already exists')) return 'An existing payment identity must be reconciled before retrying.';
+  if (value.includes('TIMEOUT')) return 'The provider did not confirm the request in time. Safe reconciliation is required.';
+  return 'Provisioning needs operator review. Use the request reference when investigating.';
+}
+
 export function VendorOverviewPage() {
   const data = useAsync(() => api.operation<Overview>(PLATFORM, 'overview-read'), []);
   if (data.loading)
     return (
       <Page
         eyebrow="Vendor"
-        title="Platform overview"
-        description="Vendor operations and financial posture."
+        title="Vendor overview"
+        description="Lifecycle counts, delivery volume, and classified financial projections."
       >
         <LoadingState />
       </Page>
@@ -424,8 +451,8 @@ export function VendorOverviewPage() {
     return (
       <Page
         eyebrow="Vendor"
-        title="Platform overview"
-        description="Vendor operations and financial posture."
+        title="Vendor overview"
+        description="Lifecycle counts, delivery volume, and classified financial projections."
       >
         <ErrorState error={data.error} retry={data.reload} />
       </Page>
@@ -434,8 +461,8 @@ export function VendorOverviewPage() {
   return (
     <Page
       eyebrow="Vendor"
-      title="Platform overview"
-      description={`Current as of ${formatDate(value.asOf)}. Financial values are explicitly classified.`}
+      title="Vendor overview"
+      description={`Snapshot as of ${formatDate(value.asOf)}. Financial figures use classification: ${value.finance.classification}.`}
     >
       <div className="metric-grid">
         <Metric label="Vendors" value={String(total(value.vendors))} note="All lifecycle states" />
@@ -471,6 +498,37 @@ export function VendorOverviewPage() {
       <div className="content-grid two-column">
         <StatusTable title="Vendor lifecycle" rows={value.vendors} />
         <StatusTable title="Manifest lifecycle" rows={value.manifests} />
+      </div>
+      <div className="content-grid">
+        <SectionCard
+          eyebrow="Next steps"
+          title="Where to work next"
+          description="Common operator paths from this snapshot."
+        >
+          <div className="attention-list">
+            <Link to="/p/vendor/vendors">
+              <span className="attention-icon warning">→</span>
+              <div>
+                <strong>Directory</strong>
+                <small>Search vendors and open a 360° profile</small>
+              </div>
+            </Link>
+            <Link to="/p/vendor/reviews">
+              <span className="attention-icon warning">→</span>
+              <div>
+                <strong>Business reviews</strong>
+                <small>Onboarding decisions and correction requests</small>
+              </div>
+            </Link>
+            <Link to="/p/vendor/exceptions">
+              <span className="attention-icon warning">→</span>
+              <div>
+                <strong>Exceptions</strong>
+                <small>Payment, provisioning, and dispatch issues</small>
+              </div>
+            </Link>
+          </div>
+        </SectionCard>
       </div>
     </Page>
   );
@@ -549,6 +607,21 @@ export function VendorPerformancePage() {
               )}
               note="Runbook linked"
             />
+          </div>
+          <div className="analytics-grid">
+            <AnalyticsCard title="Daily orders" description={`${days}-day order volume from source KPIs`}>
+              <TrendBars
+                points={performance.data.series as Array<Record<string, unknown>>}
+                valueKey="orderCount"
+              />
+            </AnalyticsCard>
+            <AnalyticsCard title="Daily GMV" description={performance.data.gmvDefinition}>
+              <TrendBars
+                points={performance.data.series as Array<Record<string, unknown>>}
+                valueKey="gmvMinor"
+                valueLabel={(value) => money(value)}
+              />
+            </AnalyticsCard>
           </div>
           <div className="content-grid two-column">
             <section className="table-panel">
@@ -896,6 +969,37 @@ export function VendorDetailPage() {
           note={vendor.finance.classification}
         />
       </div>
+      <div className="inline-actions vendor-detail-actions">
+        <a className="button secondary" href="#vendor-performance">Performance</a>
+        <a className="button secondary" href="#vendor-fleet">Fleet</a>
+        <a className="button secondary" href="#vendor-orders">Orders</a>
+        <a className="button secondary" href="#vendor-transactions">Transactions</a>
+        <button
+          className="button primary"
+          onClick={() => exportCsv(
+            `${vendor.businessName}-operational-export.csv`,
+            ['Record type', 'Reference', 'Status', 'Amount (NGN)', 'Created'],
+            [
+              ...vendor.recentOrders.map((row) => ['Order', row.publicReference, row.status, (row.amountMinor ?? 0) / 100, formatDate(row.createdAt)]),
+              ...vendor.recentTransactions.map((row) => ['Transaction', row.paymentReference ?? row.sourceReference, row.status, row.totalAmountMinor / 100, formatDate(row.createdAt)]),
+            ],
+          )}
+        >
+          Export activity
+        </button>
+      </div>
+      <div className="analytics-grid" id="vendor-performance">
+        <AnalyticsCard title="Order lifecycle" description="All orders for this vendor">
+          <DonutChart
+            centerLabel="orders"
+            centerValue={vendor._count.orders}
+            data={vendor.performance.orders.map((row) => ({ label: titleCase(row.status), value: row._count._all }))}
+          />
+        </AnalyticsCard>
+        <AnalyticsCard title="Dispatch performance" description="Mode and completion posture">
+          <BarChart data={vendor.performance.dispatches.map((row) => ({ label: `${titleCase(row.mode)} · ${titleCase(row.status)}`, value: row._count._all }))} />
+        </AnalyticsCard>
+      </div>
       <div className="content-grid two-column">
         <section className="review-section">
           <h3>Provisioning timeline</h3>
@@ -906,7 +1010,7 @@ export function VendorDetailPage() {
                   <StatusBadge value={saga.status} />
                   <strong>{saga.attempts} attempts</strong>
                   <span>{formatDate(saga.updatedAt)}</span>
-                  {saga.lastErrorCode ? <small>{titleCase(saga.lastErrorCode)}</small> : null}
+                  {saga.lastErrorCode ? <small>{provisioningMessage(saga.lastErrorCode)}</small> : null}
                 </li>
               ))}
             </ol>
@@ -938,6 +1042,51 @@ export function VendorDetailPage() {
           </dl>
         </section>
       </div>
+      <section className="review-section" id="vendor-fleet">
+        <div className="section-heading-row">
+          <div><p className="eyebrow">Fleet</p><h2>Drivers and vehicles</h2></div>
+          <button className="button secondary" onClick={() => exportCsv(
+            `${vendor.businessName}-fleet.csv`,
+            ['Driver', 'Phone', 'Vehicle', 'Plate number', 'City', 'Availability', 'Orders', 'Provisioning'],
+            vendor.fleet.map((row) => [
+              row.latestRevision ? `${row.latestRevision.firstName} ${row.latestRevision.lastName}` : 'Profile incomplete',
+              row.latestRevision?.phone ?? '',
+              [row.latestRevision?.vehicleBrand, row.latestRevision?.vehicleType].filter(Boolean).join(' '),
+              row.latestRevision?.plateNumber ?? '', row.latestRevision?.city ?? '',
+              row.availability ? 'Available' : 'Offline', row.totalOrdersPicked,
+              row.riderProvisioningStatus,
+            ]),
+          )}>Export fleet</button>
+        </div>
+        {!vendor.fleet.length ? <EmptyState title="No fleet members" description="Approved riders and their vehicles will appear here." /> : (
+          <div className="table-panel"><table><thead><tr><th>Driver</th><th>Vehicle</th><th>Location</th><th>Availability</th><th>Performance</th><th>Account</th></tr></thead><tbody>
+            {vendor.fleet.map((row) => <tr key={row.id}>
+              <td><strong>{row.latestRevision ? `${row.latestRevision.firstName} ${row.latestRevision.lastName}` : 'Profile incomplete'}</strong><small>{row.latestRevision?.phone ?? 'No phone'}</small></td>
+              <td>{[row.latestRevision?.vehicleBrand, row.latestRevision?.vehicleType].filter(Boolean).join(' ') || 'Not recorded'}<small>{row.latestRevision?.plateNumber ?? 'No plate number'}</small></td>
+              <td>{[row.latestRevision?.city, row.latestRevision?.state].filter(Boolean).join(', ') || 'Not recorded'}</td>
+              <td><StatusBadge value={row.availability ? 'AVAILABLE' : 'OFFLINE'} /></td>
+              <td>{row.totalOrdersPicked} picked<small>{row._count.dispatches} dispatches</small></td>
+              <td><StatusBadge value={row.riderProvisioningStatus} /></td>
+            </tr>)}
+          </tbody></table></div>
+        )}
+      </section>
+      <section className="review-section" id="vendor-orders">
+        <div className="section-heading-row"><div><p className="eyebrow">Operations</p><h2>Recent orders</h2></div></div>
+        {!vendor.recentOrders.length ? <EmptyState title="No orders yet" description="New and historical vendor orders will appear here." /> : (
+          <div className="table-panel"><table><thead><tr><th>Reference</th><th>Source</th><th>Order status</th><th>Payment</th><th>Amount</th><th>Created</th></tr></thead><tbody>
+            {vendor.recentOrders.map((row) => <tr key={row.id}><td><strong>{row.publicReference}</strong></td><td>{titleCase(row.source)}</td><td><StatusBadge value={row.status} /></td><td><StatusBadge value={row.paymentStatus} /></td><td>{money(row.amountMinor ?? 0, row.currency)}</td><td>{formatDate(row.createdAt)}</td></tr>)}
+          </tbody></table></div>
+        )}
+      </section>
+      <section className="review-section" id="vendor-transactions">
+        <div className="section-heading-row"><div><p className="eyebrow">Finance</p><h2>Recent transactions</h2></div></div>
+        {!vendor.recentTransactions.length ? <EmptyState title="No transactions yet" description="Settlement and order-payment activity will appear here." /> : (
+          <div className="table-panel"><table><thead><tr><th>Reference</th><th>Source</th><th>Counterparty</th><th>Gross value</th><th>Earnings</th><th>Status</th><th>Date</th></tr></thead><tbody>
+            {vendor.recentTransactions.map((row) => <tr key={row.id}><td><strong>{row.paymentReference ?? row.sourceReference}</strong></td><td>{titleCase(row.source)}</td><td>{row.counterpartyName ?? '—'}</td><td>{money(row.totalAmountMinor, row.currency)}</td><td>{money(row.earningsMinor, row.currency)}</td><td><StatusBadge value={row.status} /></td><td>{formatDate(row.createdAt)}</td></tr>)}
+          </tbody></table></div>
+        )}
+      </section>
       {stepUp ? <StepUpDialog close={() => setStepUp(false)} /> : null}
       {action ? (
         <ReasonModal
@@ -1325,9 +1474,17 @@ export function VendorOperationsPage({
     reviews: 'Business onboarding decisions and correction requests.',
     dispatchers: 'Dispatcher profile revisions awaiting Pepsa review.',
   };
+  const titles = {
+    operations: 'Operations',
+    finance: 'Finance',
+    exceptions: 'Exceptions',
+    audit: 'Audit',
+    reviews: 'Business reviews',
+    dispatchers: 'Dispatcher reviews',
+  };
   const data = useAsync(() => api.operation<Workbench>(PLATFORM, `${view}-read`), [view]);
   return (
-    <Page eyebrow="Vendor" title={titleCase(view)} description={descriptions[view]}>
+    <Page eyebrow="Vendor" title={titles[view]} description={descriptions[view]}>
       {data.loading ? (
         <LoadingState />
       ) : data.error ? (

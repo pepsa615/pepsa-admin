@@ -54,7 +54,7 @@ import {
   VendorProvisioningPage,
 } from '../pages/VendorPages.js';
 import { AuthProvider, useAuth } from './AuthContext.js';
-import { RiderApplicationDetailPage, RiderApplicationsPage, RiderInsuranceClaimsPage, RiderOverviewPage, RiderWalletProvisioningPage } from '../pages/RiderPages.js';
+import { RiderApplicationDetailPage, RiderApplicationsPage, RiderDetailPage, RiderInsuranceClaimsPage, RiderOverviewPage, RidersDirectoryPage, RiderWalletProvisioningPage } from '../pages/RiderPages.js';
 import { RiderOnboardingDocumentsPage } from '../pages/RiderOnboardingDocumentsPage.js';
 import { PaymentAccountDetailPage, PaymentAccountsPage } from '../pages/PaymentAccountsPage.js';
 import { CustomerDetailPage, CustomerDirectoryPage, CustomerOverviewPage } from '../pages/CustomerPages.js';
@@ -150,6 +150,8 @@ export function App() {
           />
           <Route path="profile" element={<ProfilePage />} />
           <Route path="p/rider/overview" element={<PermissionRoute permission="rider.applications.read"><RiderOverviewPage /></PermissionRoute>} />
+          <Route path="p/rider/riders" element={<PermissionRoute permission="rider.applications.read"><RidersDirectoryPage /></PermissionRoute>} />
+          <Route path="p/rider/riders/:riderId" element={<PermissionRoute permission="rider.applications.read"><RiderDetailPage /></PermissionRoute>} />
           <Route path="p/rider/wallet-provisioning" element={<PermissionRoute permission="rider.provisioning.read"><RiderWalletProvisioningPage /></PermissionRoute>} />
           <Route path="p/rider/insurance-claims" element={<PermissionRoute permission="rider.insurance.read"><RiderInsuranceClaimsPage /></PermissionRoute>} />
           <Route path="p/rider/applications" element={<PermissionRoute permission="rider.applications.read"><RiderApplicationsPage /></PermissionRoute>} />
