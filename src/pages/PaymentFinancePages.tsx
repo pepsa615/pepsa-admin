@@ -193,9 +193,15 @@ function FinanceDataPage({
 
   return (
     <Page eyebrow="Pepsa Pay · Finance" title={title} description={description}>
-      <div className="table-panel">
+      <div className="table-panel table-panel--toolbar">
         <TableToolbar
-          summary={rows.length ? `${rows.length} row${rows.length === 1 ? '' : 's'}` : 'No rows'}
+          summary={
+            result.loading
+              ? 'Loading…'
+              : rows.length
+                ? `${rows.length} row${rows.length === 1 ? '' : 's'}`
+                : 'No rows'
+          }
           actions={
             qDefault || statusDefault ? (
               <button className="text-link" type="button" onClick={clearFilters}>

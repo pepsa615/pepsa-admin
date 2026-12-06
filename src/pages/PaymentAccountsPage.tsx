@@ -32,6 +32,9 @@ type Account = {
   date_of_birth?: string;
   nin_present?: boolean;
   bvn_present?: boolean;
+  provisioning_last_error?: string | null;
+  last_provider_code?: string | null;
+  last_provider_message?: string | null;
 };
 
 export function PaymentAccountsPage() {
@@ -86,7 +89,7 @@ export function PaymentAccountsPage() {
           description="Try a different search term or leave the tenant filter empty to search across platforms."
         />
       ) : (
-        <div className="table-panel">
+        <div className="table-panel table-panel--toolbar">
           <TableToolbar summary={`${accounts.length} account${accounts.length === 1 ? '' : 's'}`} />
           <table aria-label="Payment accounts">
             <thead>
@@ -237,6 +240,8 @@ export function PaymentAccountDetailPage() {
             </SectionCard>
             <SectionCard title="Virtual account" description="Dedicated collection account when provisioned.">
               <dl>
+                <dt>User id</dt>
+                <dd>{account.user_id}</dd>
                 <dt>Account name</dt>
                 <dd>{account.account_name || '—'}</dd>
                 <dt>Account number</dt>
@@ -247,6 +252,16 @@ export function PaymentAccountDetailPage() {
                 <dd>
                   <StatusBadge value={account.account_status || 'not provisioned'} />
                 </dd>
+                {account.account_status && account.account_status !== 'active' ? (
+                  <>
+                    <dt>Provider error</dt>
+                    <dd>
+                      {account.last_provider_code
+                        ? `${account.last_provider_code}${account.last_provider_message ? ` · ${account.last_provider_message}` : ''}`
+                        : account.provisioning_last_error || 'No provider detail recorded'}
+                    </dd>
+                  </>
+                ) : null}
               </dl>
             </SectionCard>
           </div>
