@@ -249,6 +249,67 @@ export function RidersDirectoryPage() {
   );
 }
 
+function RiderWalletTransactions({ walletUserId }: { walletUserId: string }) {
+  const txs = useAsync(
+    () =>
+      api.operation<{ data?: Array<Record<string, unknown>> }>(
+        'pepsa-payment',
+        'finance-account-transactions',
+        `?userId=${encodeURIComponent(walletUserId)}&limit=50`,
+      ),
+    [walletUserId],
+  );
+  const rows = Array.isArray(txs.data?.data) ? txs.data.data : asRecords(txs.data);
+  return (
+    <section className="review-section">
+      <h2>Recent wallet transactions</h2>
+      {txs.loading ? (
+        <LoadingState />
+      ) : txs.error ? (
+        <ErrorState error={txs.error} retry={txs.reload} />
+      ) : !rows.length ? (
+        <EmptyState
+          title="No wallet transactions"
+          description="Deposits and withdrawals will appear once this rider’s Pepsa Pay wallet moves funds."
+        />
+      ) : (
+        <div className="table-panel">
+          <table aria-label="Rider wallet transactions">
+            <thead>
+              <tr>
+                <th>Reference</th>
+                <th>Type</th>
+                <th>Direction</th>
+                <th>Amount</th>
+                <th>Status</th>
+                <th>Created</th>
+              </tr>
+            </thead>
+            <tbody>
+              {rows.map((row) => (
+                <tr key={String(row.transaction_id ?? row.id)}>
+                  <td>
+                    <strong>{String(row.transaction_id ?? row.provider_reference ?? '—')}</strong>
+                  </td>
+                  <td>{String(row.type ?? '—')}</td>
+                  <td>{String(row.direction ?? '—')}</td>
+                  <td>
+                    {String(row.currency ?? 'NGN')} {String(row.amount ?? '—')}
+                  </td>
+                  <td>
+                    <StatusBadge value={String(row.status ?? 'unknown')} />
+                  </td>
+                  <td>{formatMaybeDate(row.created_at ?? row.createdAt)}</td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+      )}
+    </section>
+  );
+}
+
 export function RiderDetailPage() {
   const { riderId = '' } = useParams();
   const detail = useAsync(
@@ -397,6 +458,7 @@ export function RiderDetailPage() {
           ) : null}
         </article>
       </div>
+      {rider.walletUserId ? <RiderWalletTransactions walletUserId={rider.walletUserId} /> : null}
       <section className="review-section">
         <h2>Order and transaction trace</h2>
         {!rider.assignments.length ? (
@@ -944,7 +1006,27 @@ export function RiderApplicationDetailPage() {
               <dd>
                 <StatusBadge value={pickString(detail.data, 'status') ?? 'unknown'} />
               </dd>
+              <dt>Provisioned rider</dt>
+              <dd>{pickString(detail.data, 'provisionedUserId') ?? 'Not provisioned yet'}</dd>
             </dl>
+            {detail.data.profile && typeof detail.data.profile === 'object' ? (
+              <>
+                <h3>Guarantor / vehicle</h3>
+                <pre className="code-block">{JSON.stringify(detail.data.profile, null, 2)}</pre>
+              </>
+            ) : null}
+            {Array.isArray(detail.data.documents) && detail.data.documents.length ? (
+              <>
+                <h3>Documents</h3>
+                <ul>
+                  {(detail.data.documents as Array<Record<string, unknown>>).map((doc) => (
+                    <li key={String(doc.type)}>
+                      {String(doc.type)} · {String(doc.fileName ?? doc.path ?? 'file')}
+                    </li>
+                  ))}
+                </ul>
+              </>
+            ) : null}
           </article>
           <article className="panel">
             <h2>Review decision</h2>

@@ -143,6 +143,7 @@ interface Business {
   rateLimitTier: string;
   paymentMethod?: string;
   deliveryType?: string;
+  externalAccountUserId?: string;
   createdAt: string;
   updatedAt: string;
   directors: Array<{
@@ -1297,7 +1298,44 @@ export function BusinessDetailPage() {
   const business = businessResult.data;
   const related = relatedResult.data;
   const orderRows = related?.orders ?? [];
-  const transactionRows = related?.transactions ?? [];
+  const basTransactionRows = related?.transactions ?? [];
+  const payTxResult = useAsync(async () => {
+    const userId = business?.externalAccountUserId ?? business?.id;
+    if (!userId) return [] as Transaction[];
+    try {
+      const payload = await api.operation<{ data?: Array<Record<string, unknown>> }>(
+        'pepsa-payment',
+        'finance-account-transactions',
+        `?userId=${encodeURIComponent(userId)}&limit=50`,
+      );
+      const rows = Array.isArray(payload?.data) ? payload.data : [];
+      return rows.map((row) => {
+        const direction = String(row.direction ?? '').toLowerCase();
+        return {
+          id: String(row.transaction_id ?? row.id),
+          type: direction === 'credit' ? 'CREDIT' : direction === 'debit' ? 'DEBIT' : String(row.type ?? 'WALLET'),
+          category:
+            direction === 'credit'
+              ? 'DEPOSIT'
+              : direction === 'debit'
+                ? 'WITHDRAWAL'
+                : String(row.type ?? 'WALLET'),
+          status: String(row.status ?? 'UNKNOWN').toUpperCase(),
+          amount: String(row.amount ?? '0'),
+          currency: String(row.currency ?? 'NGN'),
+          referenceId: String(row.provider_reference ?? row.transaction_id ?? ''),
+          correlationId: undefined,
+          createdAt: String(row.created_at ?? new Date().toISOString()),
+          environment: business?.environment ?? 'production',
+          business: { id: businessId, name: business?.name ?? 'Business' },
+        } satisfies Transaction;
+      });
+    } catch {
+      return [] as Transaction[];
+    }
+  }, [business?.externalAccountUserId, business?.id, business?.name, businessId]);
+  const transactionRows =
+    basTransactionRows.length > 0 ? basTransactionRows : (payTxResult.data ?? []);
   const orderStatusChart = useMemo(() => {
     const counts: Record<string, number> = {};
     for (const order of orderRows) {

@@ -1372,7 +1372,7 @@ export function VendorDetailPage() {
         <SectionCard
           eyebrow="Finance"
           title="Recent transactions"
-          description="Settlement and order-payment activity (up to 50 rows)."
+          description="Wallet deposits, withdrawals, and settlement activity (up to 50 rows)."
           action={
             <button
               className="button secondary"
@@ -1400,7 +1400,7 @@ export function VendorDetailPage() {
           {!vendor.recentTransactions.length ? (
             <EmptyState
               title="No transactions yet"
-              description="Settlement and order-payment activity will appear here."
+              description="Deposits, withdrawals, and settlement activity will appear here."
             />
           ) : (
             <div className="table-panel">
