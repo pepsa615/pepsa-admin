@@ -65,10 +65,7 @@ export function PaymentFinanceOverviewPage() {
             >
               <div className="metric-grid">
                 <Metric label="Pending exposure" value={money(metrics, 'pending_exposure')} />
-                <Metric
-                  label="Settlement pending"
-                  value={money(metrics, 'settlement_pending')}
-                />
+                <Metric label="Settlement pending" value={money(metrics, 'settlement_pending')} />
                 <Metric
                   label="Settlement available"
                   value={money(metrics, 'settlement_available')}
@@ -273,8 +270,7 @@ function FinanceDataPage({
                   >
                     {columns.map(([label, keys]) => {
                       const cell = value(row, keys);
-                      const href =
-                        linkColumn === label && linkTo ? linkTo(row) : null;
+                      const href = linkColumn === label && linkTo ? linkTo(row) : null;
                       return (
                         <td key={label}>
                           {label === 'Status' ? (
@@ -322,6 +318,8 @@ export const PaymentTransactionsPage = () => (
       ['Platform', ['platform_name']],
       ['Type', ['type']],
       ['Scope', ['transfer_scope']],
+      ['Recipient / sender', ['destination_account_name', 'destination_account_number']],
+      ['Bank', ['destination_bank_name']],
       ['Principal', ['amount']],
       ['Fee', ['transfer_fee']],
       ['EMTL', ['statutory_levy']],
@@ -434,7 +432,11 @@ export function PaymentTransactionDetailPage() {
           </div>
           <div className="customer-stat-grid">
             <Metric label="Principal" value={value(tx, ['amount'])} note={value(tx, ['type'])} />
-            <Metric label="Total debit" value={value(tx, ['total_debit'])} note="Principal, fee, and levy" />
+            <Metric
+              label="Total debit"
+              value={value(tx, ['total_debit'])}
+              note="Principal, fee, and levy"
+            />
             <Metric label="Transfer fee" value={value(tx, ['transfer_fee'])} />
             <Metric label="EMTL" value={value(tx, ['statutory_levy'])} />
           </div>
@@ -465,8 +467,12 @@ export function PaymentTransactionDetailPage() {
                 <dd>{value(tx, ['provider_reference'])}</dd>
                 <dt>Response code</dt>
                 <dd>{value(tx, ['provider_response_code'])}</dd>
+                <dt>Provider response</dt>
+                <dd>{value(tx, ['provider_response_message'])}</dd>
                 <dt>Destination account</dt>
                 <dd>{value(tx, ['destination_account_number'])}</dd>
+                <dt>Recipient / sender</dt>
+                <dd>{value(tx, ['destination_account_name'])}</dd>
                 <dt>Destination bank</dt>
                 <dd>{value(tx, ['destination_bank_name'])}</dd>
                 <dt>Balance before</dt>
@@ -478,7 +484,9 @@ export function PaymentTransactionDetailPage() {
           </div>
           {Array.isArray(tx.journals) && tx.journals.length ? (
             <div className="table-panel" style={{ marginTop: 'var(--space-4)' }}>
-              <TableToolbar summary={`${tx.journals.length} journal${tx.journals.length === 1 ? '' : 's'}`} />
+              <TableToolbar
+                summary={`${tx.journals.length} journal${tx.journals.length === 1 ? '' : 's'}`}
+              />
               <table aria-label="Transaction journals">
                 <thead>
                   <tr>
