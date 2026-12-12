@@ -98,6 +98,17 @@ function MfaButton({ onStepUp }: { onStepUp: () => void }) {
   );
 }
 
+function unwrapRiderList(payload: unknown): RiderList | null {
+  if (!payload || typeof payload !== 'object') return null;
+  const root = payload as Record<string, unknown>;
+  if (Array.isArray(root.items)) return root as unknown as RiderList;
+  const nested = root.data;
+  if (nested && typeof nested === 'object' && Array.isArray((nested as RiderList).items)) {
+    return nested as RiderList;
+  }
+  return null;
+}
+
 export function RidersDirectoryPage() {
   const [search, setSearch] = useState('');
   const [page, setPage] = useState(1);
@@ -110,6 +121,7 @@ export function RidersDirectoryPage() {
       ),
     [page, search],
   );
+  const riders = unwrapRiderList(list.data);
 
   return (
     <Page
@@ -117,7 +129,7 @@ export function RidersDirectoryPage() {
       title="All riders"
       description="Search the active dispatch workforce, open a profile, or export the current page."
       action={
-        list.data ? (
+        riders ? (
           <button
             className="button primary"
             type="button"
@@ -134,7 +146,7 @@ export function RidersDirectoryPage() {
                   'Assignments',
                   'Provisioning',
                 ],
-                list.data!.items.map((row) => [
+                riders.items.map((row) => [
                   row.name,
                   row.phone ?? '',
                   row.vendor?.name ?? '',
@@ -169,7 +181,7 @@ export function RidersDirectoryPage() {
         <LoadingState />
       ) : list.error ? (
         <ErrorState error={list.error} retry={list.reload} />
-      ) : !list.data?.items?.length ? (
+      ) : !riders?.items?.length ? (
         <EmptyState
           title={search.trim() ? 'No riders match your search' : 'No riders yet'}
           description={
@@ -194,7 +206,7 @@ export function RidersDirectoryPage() {
                 </tr>
               </thead>
               <tbody>
-                {list.data.items.map((row) => (
+                {riders.items.map((row) => (
                   <tr key={row.id}>
                     <td>
                       <strong>{row.name}</strong>
@@ -232,12 +244,12 @@ export function RidersDirectoryPage() {
               Previous
             </button>
             <span>
-              Page {list.data.page} of {Math.max(list.data.pageCount, 1)} · {list.data.total} riders
+              Page {riders.page} of {Math.max(riders.pageCount, 1)} · {riders.total} riders
             </span>
             <button
               className="button secondary"
               type="button"
-              disabled={page >= list.data.pageCount}
+              disabled={page >= riders.pageCount}
               onClick={() => setPage((value) => value + 1)}
             >
               Next

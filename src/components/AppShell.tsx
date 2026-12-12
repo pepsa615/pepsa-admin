@@ -198,6 +198,7 @@ const platformsNav: PlatformNav[] = [
     items: [
       { to: '/p/customer/overview', label: 'Overview', permission: 'customer.customers.read', operation: 'customers-list' },
       { to: '/p/customer/customers', label: 'Directory', permission: 'customer.customers.read', operation: 'customers-list' },
+      { to: '/p/customer/referrals', label: 'Referrals & credits', permission: 'customer.referral.read', operation: 'referral-program-get' },
     ],
   },
 ];

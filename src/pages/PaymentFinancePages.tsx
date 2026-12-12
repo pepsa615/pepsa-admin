@@ -50,7 +50,7 @@ export function PaymentFinanceOverviewPage() {
               title="Money movement"
               description="Principal throughput, fees, and statutory levy liability in naira."
             >
-              <div className="metric-grid">
+              <div className="metric-grid payment-amount-grid">
                 <Metric label="Principal value" value={money(metrics, 'principal_value')} />
                 <Metric label="Transactions" value={scalar(metrics.transaction_count)} />
                 <Metric label="Transfer fees" value={money(metrics, 'transfer_fees')} />
@@ -63,7 +63,7 @@ export function PaymentFinanceOverviewPage() {
               title="Settlement posture"
               description="Pending balances and amounts available for payout."
             >
-              <div className="metric-grid">
+              <div className="metric-grid payment-amount-grid">
                 <Metric label="Pending exposure" value={money(metrics, 'pending_exposure')} />
                 <Metric label="Settlement pending" value={money(metrics, 'settlement_pending')} />
                 <Metric
@@ -142,7 +142,20 @@ type DataPageProps = {
   columns: Array<[string, string[]]>;
   linkColumn?: string;
   linkTo?: (row: JsonRecord) => string | null;
+  advancedFilters?: boolean;
 };
+
+function rowsAtRoot(value: unknown, root?: string) {
+  if (!root) return asRecords(value);
+  let current = value;
+  for (let depth = 0; depth < 3; depth += 1) {
+    if (!current || typeof current !== 'object') break;
+    const nested = (current as JsonRecord)[root];
+    if (Array.isArray(nested)) return nested as JsonRecord[];
+    current = nested;
+  }
+  return asRecords(value);
+}
 
 function FinanceDataPage({
   title,
@@ -152,6 +165,7 @@ function FinanceDataPage({
   columns,
   linkColumn,
   linkTo,
+  advancedFilters = false,
 }: DataPageProps) {
   const location = useLocation();
   const navigate = useNavigate();
@@ -160,30 +174,42 @@ function FinanceDataPage({
     () => api.operation<unknown>(PLATFORM, operation, location.search),
     [operation, location.search],
   );
-  const payload = result.data as JsonRecord | undefined;
-  const rows = root && payload ? asRecords(payload[root]) : asRecords(result.data);
+  const rows = rowsAtRoot(result.data, root);
   const hasStatus = columns.some(([label]) => label === 'Status');
   const qDefault = searchParams.get('q') ?? searchParams.get('search') ?? '';
   const statusDefault = searchParams.get('status') ?? '';
+  const advancedDefaults = {
+    type: searchParams.get('type') ?? '',
+    direction: searchParams.get('direction') ?? '',
+    platformId: searchParams.get('platformId') ?? '',
+    from: searchParams.get('from') ?? '',
+    to: searchParams.get('to') ?? '',
+  };
 
   const applyFilters = (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();
     const form = new FormData(event.currentTarget);
     const next = new URLSearchParams();
     for (const [key, val] of searchParams) {
-      if (key !== 'q' && key !== 'search' && key !== 'status') next.set(key, val);
+      if (!['q', 'search', 'status', 'type', 'direction', 'platformId', 'from', 'to'].includes(key)) next.set(key, val);
     }
     const q = String(form.get('q') ?? '').trim();
     const status = String(form.get('status') ?? '').trim();
     if (q) next.set('q', q);
     if (status) next.set('status', status);
+    if (advancedFilters) {
+      for (const key of ['type', 'direction', 'platformId', 'from', 'to'] as const) {
+        const val = String(form.get(key) ?? '').trim();
+        if (val) next.set(key, val);
+      }
+    }
     navigate({ pathname: location.pathname, search: next.toString() ? `?${next}` : '' });
   };
 
   const clearFilters = () => {
     const next = new URLSearchParams();
     for (const [key, val] of searchParams) {
-      if (key !== 'q' && key !== 'search' && key !== 'status') next.set(key, val);
+      if (!['q', 'search', 'status', 'type', 'direction', 'platformId', 'from', 'to'].includes(key)) next.set(key, val);
     }
     navigate({ pathname: location.pathname, search: next.toString() ? `?${next}` : '' });
   };
@@ -227,6 +253,28 @@ function FinanceDataPage({
                   defaultValue={statusDefault}
                 />
               </label>
+            ) : null}
+            {advancedFilters ? (
+              <>
+                <label>
+                  Type
+                  <input name="type" placeholder="Transfer, deposit…" defaultValue={advancedDefaults.type} />
+                </label>
+                <label>
+                  Direction
+                  <select name="direction" defaultValue={advancedDefaults.direction}>
+                    <option value="">Any</option>
+                    <option value="credit">Credit</option>
+                    <option value="debit">Debit</option>
+                  </select>
+                </label>
+                <label>
+                  Platform
+                  <input name="platformId" placeholder="Platform UUID" defaultValue={advancedDefaults.platformId} />
+                </label>
+                <label>From<input name="from" type="date" defaultValue={advancedDefaults.from} /></label>
+                <label>To<input name="to" type="date" defaultValue={advancedDefaults.to} /></label>
+              </>
             ) : null}
             <div className="filter-actions">
               <button className="button primary" type="submit">
@@ -308,6 +356,7 @@ export const PaymentTransactionsPage = () => (
     description="Search masked payment transactions with references, fees, levy attribution, and status."
     operation="finance-transactions"
     root="data"
+    advancedFilters
     linkColumn="Reference"
     linkTo={(row) => {
       const id = value(row, ['transaction_id']);
@@ -334,6 +383,12 @@ export const PaymentLedgerPage = () => (
     title="Ledger journals"
     description="Append-only journals and balanced entries. Corrections require compensating journals."
     operation="finance-journals"
+    advancedFilters
+    linkColumn="Journal"
+    linkTo={(row) => {
+      const id = value(row, ['journal_id']);
+      return id !== '—' ? `/p/pepsa-payment/ledger/${id}` : null;
+    }}
     columns={[
       ['Journal', ['journal_id']],
       ['Reference', ['reference']],
@@ -343,6 +398,60 @@ export const PaymentLedgerPage = () => (
     ]}
   />
 );
+
+export function PaymentLedgerDetailPage() {
+  const { journalId = '' } = useParams();
+  const result = useAsync(
+    () =>
+      api.operation<unknown>(
+        PLATFORM,
+        'finance-journals',
+        `?journalId=${encodeURIComponent(journalId)}&limit=1`,
+      ),
+    [journalId],
+  );
+  const journal = asRecords(result.data)[0];
+  const entries = journal && Array.isArray(journal.entries) ? (journal.entries as JsonRecord[]) : [];
+  return (
+    <Page
+      eyebrow="Pepsa Pay · Ledger"
+      title={journal ? value(journal, ['reference', 'journal_id']) : 'Ledger journal'}
+      description="Balanced journal details and account postings for transaction tracing."
+      action={<Link className="button secondary" to="/p/pepsa-payment/ledger">Back to ledger</Link>}
+    >
+      {result.loading ? <LoadingState /> : result.error ? (
+        <ErrorState error={result.error} retry={() => void result.reload()} />
+      ) : !journal ? (
+        <ErrorState error={new Error('Ledger journal not found')} retry={() => void result.reload()} />
+      ) : (
+        <>
+          <div className="metric-grid payment-amount-grid">
+            <Metric label="Journal" value={value(journal, ['journal_id'])} />
+            <Metric label="Type" value={value(journal, ['journal_type'])} />
+            <Metric label="Reference" value={value(journal, ['reference'])} />
+            <Metric label="Posted" value={value(journal, ['posted_at'])} />
+          </div>
+          <SectionCard title="Description"><p>{value(journal, ['description'])}</p></SectionCard>
+          <div className="table-panel">
+            <TableToolbar summary={`${entries.length} posting${entries.length === 1 ? '' : 's'}`} />
+            <table aria-label="Ledger postings">
+              <thead><tr><th>Account</th><th>Direction</th><th>Amount</th></tr></thead>
+              <tbody>
+                {entries.length ? entries.map((entry, index) => (
+                  <tr key={`${value(entry, ['entry_id', 'id'])}-${index}`}>
+                    <td>{value(entry, ['account_name', 'account_code'])}</td>
+                    <td><StatusBadge value={value(entry, ['direction'])} /></td>
+                    <td>{value(entry, ['amount'])}</td>
+                  </tr>
+                )) : <EmptyTable colSpan={3} title="No postings" description="This journal has no visible entries." />}
+              </tbody>
+            </table>
+          </div>
+        </>
+      )}
+    </Page>
+  );
+}
 
 export const PaymentLeviesPage = () => (
   <FinanceDataPage
@@ -430,7 +539,7 @@ export function PaymentTransactionDetailPage() {
               Back to transactions
             </Link>
           </div>
-          <div className="customer-stat-grid">
+          <div className="customer-stat-grid payment-amount-grid">
             <Metric label="Principal" value={value(tx, ['amount'])} note={value(tx, ['type'])} />
             <Metric
               label="Total debit"

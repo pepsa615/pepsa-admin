@@ -249,6 +249,7 @@ export function CustomerDetailPage() {
   );
   const [message, setMessage] = useState('');
   const [statusDialogOpen, setStatusDialogOpen] = useState(false);
+  const [provisionDialogOpen, setProvisionDialogOpen] = useState(false);
   const [statusError, setStatusError] = useState('');
   const changeStatus = async (reason: string) => {
     if (!detail.data) return;
@@ -270,6 +271,23 @@ export function CustomerDetailPage() {
       if (outcome.status === 'executed') await detail.reload({ soft: true });
     } catch (cause) {
       setStatusError(cause instanceof Error ? cause.message : 'Status change failed');
+    }
+  };
+  const provisionWallet = async (reason: string) => {
+    setStatusError('');
+    try {
+      const outcome = await executeCriticalOperation({
+        platformKey: PLATFORM,
+        operation: 'customer-wallet-provision',
+        reason,
+        payload: { userId },
+        requesterId: auth.session?.user.id,
+      });
+      setMessage(outcome.status === 'requested' ? criticalRequestMessage('customer-wallet-provision') : 'Customer payment account provisioned.');
+      setProvisionDialogOpen(false);
+      if (outcome.status === 'executed') await detail.reload({ soft: true });
+    } catch (cause) {
+      setStatusError(cause instanceof Error ? cause.message : 'Provisioning failed');
     }
   };
   const customer = detail.data;
@@ -314,6 +332,11 @@ export function CustomerDetailPage() {
               <Link className="button secondary" to="/p/customer/customers">
                 Back to customers
               </Link>
+              {!customer.walletAccountNumber ? (
+                <button className="button secondary" disabled={!auth.can('customer.customers.manage')} onClick={() => { setStatusError(''); setProvisionDialogOpen(true); }}>
+                  Provision payment account
+                </button>
+              ) : null}
               <button
                 className={customer.isActive ? 'button danger' : 'button primary'}
                 disabled={!auth.can('customer.customers.manage')}
@@ -340,6 +363,16 @@ export function CustomerDetailPage() {
             error={statusError}
             onClose={() => setStatusDialogOpen(false)}
             onConfirm={(reason) => void changeStatus(reason)}
+          />
+          <ConfirmDialog
+            open={provisionDialogOpen}
+            title="Provision customer payment account"
+            description="Retry the idempotent Pepsa Pay account provisioning flow for this customer."
+            confirmLabel="Provision account"
+            minReasonLength={5}
+            error={statusError}
+            onClose={() => setProvisionDialogOpen(false)}
+            onConfirm={(reason) => void provisionWallet(reason)}
           />
 
           <div className="customer-stat-grid">
@@ -650,6 +683,366 @@ export function CustomerDetailPage() {
           </div>
         </div>
       ) : null}
+    </Page>
+  );
+}
+
+type ReferralProgram = {
+  enabled: boolean;
+  rewardPoints: number;
+  thresholdNgn: number;
+  pointsToNgnRate: number;
+  spendCapNgn: number | null;
+  spentNgn: number;
+  startsAt?: string | null;
+  endsAt?: string | null;
+};
+
+type ReferralCampaign = {
+  id: string;
+  code: string;
+  name: string;
+  bonusAmount: number;
+  isActive: boolean;
+  startsAt?: string | null;
+  endsAt?: string | null;
+  maxRedemptions: number | null;
+  redeemedCount: number;
+  budgetNgn: number | null;
+  spentNgn: number;
+};
+
+export function CustomerReferralPage() {
+  const auth = useAuth();
+  const canManage = auth.can('customer.referral.manage');
+  const program = useAsync(() => api.operation<ReferralProgram>(PLATFORM, 'referral-program-get'), []);
+  const campaigns = useAsync(
+    () => api.operation<{ items: ReferralCampaign[] }>(PLATFORM, 'referral-campaigns-list'),
+    [],
+  );
+  const stats = useAsync(() => api.operation<{
+    byStatus: Record<string, number>;
+    bySource: Array<{ source: string; count: number; points: number }>;
+    programSpentNgn: number;
+    programCapNgn: number | null;
+    campaignCount: number;
+  }>(PLATFORM, 'referral-stats'), []);
+
+  const [draft, setDraft] = useState<Partial<ReferralProgram>>({});
+  const [saving, setSaving] = useState(false);
+  const [campaignForm, setCampaignForm] = useState({
+    code: '',
+    name: '',
+    bonusAmount: '500',
+    budgetNgn: '',
+    maxRedemptions: '',
+  });
+  const [message, setMessage] = useState<string | null>(null);
+
+  const current = { ...program.data, ...draft } as ReferralProgram;
+
+  const saveProgram = async () => {
+    if (!canManage || !program.data) return;
+    setSaving(true);
+    setMessage(null);
+    try {
+      const payload = {
+        enabled: current.enabled,
+        rewardPoints: Number(current.rewardPoints),
+        thresholdNgn: Number(current.thresholdNgn),
+        pointsToNgnRate: Number(current.pointsToNgnRate),
+        spendCapNgn: current.spendCapNgn,
+        startsAt: current.startsAt ?? null,
+        endsAt: current.endsAt ?? null,
+      };
+      const outcome = await executeCriticalOperation({
+        platformKey: PLATFORM,
+        operation: 'referral-program-update',
+        reason: 'Update customer referral program settings',
+        payload,
+        requesterId: auth.session?.user.id,
+      });
+      setMessage(
+        outcome.status === 'requested'
+          ? criticalRequestMessage('referral-program-update')
+          : 'Program saved',
+      );
+      if (outcome.status === 'executed') {
+        setDraft({});
+        await program.reload({ soft: true });
+        await stats.reload({ soft: true });
+      }
+    } catch (error) {
+      setMessage(error instanceof Error ? error.message : 'Save failed');
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  const createCampaign = async () => {
+    if (!canManage) return;
+    setSaving(true);
+    setMessage(null);
+    try {
+      const payload = {
+        code: campaignForm.code,
+        name: campaignForm.name,
+        bonusAmount: Number(campaignForm.bonusAmount),
+        budgetNgn: campaignForm.budgetNgn ? Number(campaignForm.budgetNgn) : null,
+        maxRedemptions: campaignForm.maxRedemptions ? Number(campaignForm.maxRedemptions) : null,
+      };
+      const outcome = await executeCriticalOperation({
+        platformKey: PLATFORM,
+        operation: 'referral-campaign-create',
+        reason: 'Create referral campaign',
+        payload,
+        requesterId: auth.session?.user.id,
+      });
+      setMessage(
+        outcome.status === 'requested'
+          ? criticalRequestMessage('referral-campaign-create')
+          : 'Campaign created',
+      );
+      if (outcome.status === 'executed') {
+        setCampaignForm({ code: '', name: '', bonusAmount: '500', budgetNgn: '', maxRedemptions: '' });
+        await campaigns.reload({ soft: true });
+        await stats.reload({ soft: true });
+      }
+    } catch (error) {
+      setMessage(error instanceof Error ? error.message : 'Create failed');
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  const toggleCampaign = async (campaign: ReferralCampaign) => {
+    if (!canManage) return;
+    setSaving(true);
+    setMessage(null);
+    try {
+      const outcome = await executeCriticalOperation({
+        platformKey: PLATFORM,
+        operation: 'referral-campaign-update',
+        reason: campaign.isActive ? 'Disable referral campaign' : 'Enable referral campaign',
+        payload: { campaignId: campaign.id, isActive: !campaign.isActive },
+        requesterId: auth.session?.user.id,
+      });
+      setMessage(
+        outcome.status === 'requested'
+          ? criticalRequestMessage('referral-campaign-update')
+          : `Campaign ${campaign.isActive ? 'disabled' : 'enabled'}`,
+      );
+      if (outcome.status === 'executed') await campaigns.reload({ soft: true });
+    } catch (error) {
+      setMessage(error instanceof Error ? error.message : 'Update failed');
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  return (
+    <Page
+      eyebrow="Customer"
+      title="Referrals & credits"
+      description="Program kill switch, issuance cap, point rate, and company campaigns. Credits redeem against the promo float on Pepsa Pay."
+    >
+      {message ? <p className="customer-empty-note">{message}</p> : null}
+      {program.loading || campaigns.loading ? (
+        <LoadingState />
+      ) : program.error ? (
+        <ErrorState error={program.error} retry={program.reload} />
+      ) : (
+        <div className="customer-detail-grid">
+          <section className="customer-card">
+            <header className="customer-card-heading">
+              <div>
+                <p className="eyebrow">Universal program</p>
+                <h2>Invite rewards</h2>
+              </div>
+              {canManage ? (
+                <button className="button primary" type="button" disabled={saving} onClick={() => void saveProgram()}>
+                  {saving ? 'Saving…' : 'Save program'}
+                </button>
+              ) : null}
+            </header>
+            <dl className="customer-meta-grid">
+              <div>
+                <dt>Enabled</dt>
+                <dd>
+                  <label>
+                    <input
+                      type="checkbox"
+                      checked={Boolean(current.enabled)}
+                      disabled={!canManage}
+                      onChange={(e) => setDraft((d) => ({ ...d, enabled: e.target.checked }))}
+                    />{' '}
+                    {current.enabled ? 'On' : 'Off'}
+                  </label>
+                </dd>
+              </div>
+              <div>
+                <dt>Reward points</dt>
+                <dd>
+                  <input
+                    type="number"
+                    value={current.rewardPoints ?? 0}
+                    disabled={!canManage}
+                    onChange={(e) => setDraft((d) => ({ ...d, rewardPoints: Number(e.target.value) }))}
+                  />
+                </dd>
+              </div>
+              <div>
+                <dt>Threshold (NGN spend)</dt>
+                <dd>
+                  <input
+                    type="number"
+                    value={current.thresholdNgn ?? 0}
+                    disabled={!canManage}
+                    onChange={(e) => setDraft((d) => ({ ...d, thresholdNgn: Number(e.target.value) }))}
+                  />
+                </dd>
+              </div>
+              <div>
+                <dt>Points → NGN rate</dt>
+                <dd>
+                  <input
+                    type="number"
+                    step="0.01"
+                    value={current.pointsToNgnRate ?? 1}
+                    disabled={!canManage}
+                    onChange={(e) => setDraft((d) => ({ ...d, pointsToNgnRate: Number(e.target.value) }))}
+                  />
+                </dd>
+              </div>
+              <div>
+                <dt>Spend cap (NGN issued)</dt>
+                <dd>
+                  <input
+                    type="number"
+                    placeholder="Unlimited"
+                    value={current.spendCapNgn ?? ''}
+                    disabled={!canManage}
+                    onChange={(e) =>
+                      setDraft((d) => ({
+                        ...d,
+                        spendCapNgn: e.target.value === '' ? null : Number(e.target.value),
+                      }))
+                    }
+                  />
+                </dd>
+              </div>
+              <div>
+                <dt>Issued so far</dt>
+                <dd>₦{(current.spentNgn ?? 0).toLocaleString()}</dd>
+              </div>
+              <div>
+                <dt>Ends at (blank = infinite)</dt>
+                <dd>
+                  <input
+                    type="datetime-local"
+                    value={current.endsAt ? current.endsAt.slice(0, 16) : ''}
+                    disabled={!canManage}
+                    onChange={(e) =>
+                      setDraft((d) => ({
+                        ...d,
+                        endsAt: e.target.value ? new Date(e.target.value).toISOString() : null,
+                      }))
+                    }
+                  />
+                </dd>
+              </div>
+            </dl>
+            {stats.data ? (
+              <p className="customer-empty-note">
+                Status counts: {JSON.stringify(stats.data.byStatus)} · Campaigns: {stats.data.campaignCount}
+              </p>
+            ) : null}
+          </section>
+
+          <section className="customer-card">
+            <header className="customer-card-heading">
+              <div>
+                <p className="eyebrow">Campaigns</p>
+                <h2>Company promo codes</h2>
+              </div>
+            </header>
+            {canManage ? (
+              <div className="filter-bar" style={{ marginBottom: '1rem' }}>
+                <input
+                  placeholder="CODE"
+                  value={campaignForm.code}
+                  onChange={(e) => setCampaignForm((f) => ({ ...f, code: e.target.value.toUpperCase() }))}
+                />
+                <input
+                  placeholder="Name"
+                  value={campaignForm.name}
+                  onChange={(e) => setCampaignForm((f) => ({ ...f, name: e.target.value }))}
+                />
+                <input
+                  placeholder="Bonus points"
+                  value={campaignForm.bonusAmount}
+                  onChange={(e) => setCampaignForm((f) => ({ ...f, bonusAmount: e.target.value }))}
+                />
+                <input
+                  placeholder="Budget NGN (optional)"
+                  value={campaignForm.budgetNgn}
+                  onChange={(e) => setCampaignForm((f) => ({ ...f, budgetNgn: e.target.value }))}
+                />
+                <button className="button primary" type="button" disabled={saving} onClick={() => void createCampaign()}>
+                  Create
+                </button>
+              </div>
+            ) : null}
+            {!campaigns.data?.items.length ? (
+              <EmptyState title="No campaigns" description="Create a company promo code to grant signup credits." />
+            ) : (
+              <div className="table-panel">
+                <table>
+                  <thead>
+                    <tr>
+                      <th>Code</th>
+                      <th>Bonus pts</th>
+                      <th>Redeemed</th>
+                      <th>Budget</th>
+                      <th>Status</th>
+                      <th />
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {campaigns.data.items.map((c) => (
+                      <tr key={c.id}>
+                        <td>
+                          <strong>{c.code}</strong>
+                          <small>{c.name}</small>
+                        </td>
+                        <td>{c.bonusAmount}</td>
+                        <td>
+                          {c.redeemedCount}
+                          {c.maxRedemptions != null ? ` / ${c.maxRedemptions}` : ''}
+                        </td>
+                        <td>
+                          ₦{c.spentNgn.toLocaleString()}
+                          {c.budgetNgn != null ? ` / ₦${c.budgetNgn.toLocaleString()}` : ''}
+                        </td>
+                        <td>
+                          <StatusBadge value={c.isActive ? 'ACTIVE' : 'OFF'} />
+                        </td>
+                        <td>
+                          {canManage ? (
+                            <button className="button secondary" type="button" onClick={() => void toggleCampaign(c)}>
+                              {c.isActive ? 'Disable' : 'Enable'}
+                            </button>
+                          ) : null}
+                        </td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            )}
+          </section>
+        </div>
+      )}
     </Page>
   );
 }

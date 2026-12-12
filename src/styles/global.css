@@ -939,6 +939,17 @@ textarea:hover {
   font-size: 0.75rem;
 }
 
+.payment-amount-grid {
+  grid-template-columns: repeat(2, minmax(12rem, 1fr));
+}
+
+.payment-amount-grid .metric > strong,
+.payment-amount-grid .customer-stat > strong {
+  overflow-wrap: anywhere;
+  font-size: clamp(1.25rem, 2.4vw, 2rem);
+  white-space: normal;
+}
+
 .analytics-grid {
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));

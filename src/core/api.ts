@@ -1,4 +1,21 @@
 const apiBaseUrl = import.meta.env.VITE_ADMIN_API_BASE_URL || '/admin-api/v1';
+const operationCache = new Map<string, { expiresAt: number; value: unknown }>();
+const operationRequests = new Map<string, Promise<unknown>>();
+
+function readOperation<T>(path: string): Promise<T> {
+  const cached = operationCache.get(path);
+  if (cached && cached.expiresAt > Date.now()) return Promise.resolve(cached.value as T);
+  const current = operationRequests.get(path);
+  if (current) return current as Promise<T>;
+  const pending = request<T>(path)
+    .then((value) => {
+      operationCache.set(path, { expiresAt: Date.now() + 5_000, value });
+      return value;
+    })
+    .finally(() => operationRequests.delete(path));
+  operationRequests.set(path, pending);
+  return pending;
+}
 export type { paths as AdminApiPaths } from '../services/admin-api/generated.js';
 
 export class ApiError extends Error {
@@ -306,7 +323,7 @@ export const api = {
       body: JSON.stringify(input),
     }),
   operation: <T>(platform: string, operation: string, query = '') =>
-    request<T>(`/operations/${platform}/${operation}${query}`),
+    readOperation<T>(`/operations/${platform}/${operation}${query}`),
   mutate: async <T>(
     platform: string,
     operation: string,

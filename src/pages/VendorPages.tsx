@@ -587,6 +587,8 @@ export function VendorOverviewPage() {
 
 export function VendorPerformancePage() {
   const [days, setDays] = useState('30');
+  const [kpiPage, setKpiPage] = useState(0);
+  const [alertPage, setAlertPage] = useState(0);
   const [query, setQuery] = useState('');
   const [trace, setTrace] = useState<CorrelationResults>();
   const [traceError, setTraceError] = useState('');
@@ -598,6 +600,9 @@ export function VendorPerformancePage() {
     () => api.operation<OperationalHealth>(PLATFORM, 'operational-health-read'),
     [],
   );
+  const pageSize = 25;
+  const kpiRows = performance.data?.series.slice(kpiPage * pageSize, (kpiPage + 1) * pageSize) ?? [];
+  const alertRows = health.data?.alerts.slice(alertPage * pageSize, (alertPage + 1) * pageSize) ?? [];
   return (
     <Page
       eyebrow="Vendor"
@@ -709,7 +714,7 @@ export function VendorPerformancePage() {
                   </tr>
                 </thead>
                 <tbody>
-                  {performance.data.series.map((row) => (
+                  {kpiRows.map((row) => (
                     <tr key={row.date}>
                       <td>{row.date}</td>
                       <td>{row.orderCount}</td>
@@ -720,6 +725,11 @@ export function VendorPerformancePage() {
                   ))}
                 </tbody>
               </table>
+              <div className="table-pagination">
+                <button className="button secondary" disabled={kpiPage === 0} onClick={() => setKpiPage((page) => page - 1)}>Previous</button>
+                <span>Page {kpiPage + 1}</span>
+                <button className="button secondary" disabled={(kpiPage + 1) * pageSize >= performance.data.series.length} onClick={() => setKpiPage((page) => page + 1)}>Next</button>
+              </div>
             </section>
             <section className="table-panel">
               <header>
@@ -735,7 +745,7 @@ export function VendorPerformancePage() {
                   </tr>
                 </thead>
                 <tbody>
-                  {health.data.alerts.map((alert) => (
+                  {alertRows.map((alert) => (
                     <tr key={alert.code}>
                       <td>{titleCase(alert.code)}</td>
                       <td>
@@ -749,6 +759,11 @@ export function VendorPerformancePage() {
                   ))}
                 </tbody>
               </table>
+              <div className="table-pagination">
+                <button className="button secondary" disabled={alertPage === 0} onClick={() => setAlertPage((page) => page - 1)}>Previous</button>
+                <span>Page {alertPage + 1}</span>
+                <button className="button secondary" disabled={(alertPage + 1) * pageSize >= health.data.alerts.length} onClick={() => setAlertPage((page) => page + 1)}>Next</button>
+              </div>
             </section>
           </div>
           <section className="review-section">

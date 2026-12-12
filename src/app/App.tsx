@@ -36,7 +36,7 @@ import {
   PaymentSvaPage,
 } from '../pages/PaymentPages.js';
 import {
-  PaymentFinanceOverviewPage, PaymentLedgerPage, PaymentLeviesPage,
+  PaymentFinanceOverviewPage, PaymentLedgerDetailPage, PaymentLedgerPage, PaymentLeviesPage,
   PaymentProviderEventsPage, PaymentReconciliationPage, PaymentSettlementsPage,
   PaymentTransactionDetailPage, PaymentTransactionsPage,
 } from '../pages/PaymentFinancePages.js';
@@ -60,7 +60,7 @@ import { AuthProvider, useAuth } from './AuthContext.js';
 import { RiderApplicationDetailPage, RiderApplicationsPage, RiderDetailPage, RiderInsuranceClaimsPage, RiderOverviewPage, RidersDirectoryPage, RiderWalletProvisioningPage } from '../pages/RiderPages.js';
 import { RiderOnboardingDocumentsPage } from '../pages/RiderOnboardingDocumentsPage.js';
 import { PaymentAccountDetailPage, PaymentAccountsPage } from '../pages/PaymentAccountsPage.js';
-import { CustomerDetailPage, CustomerDirectoryPage, CustomerOverviewPage } from '../pages/CustomerPages.js';
+import { CustomerDetailPage, CustomerDirectoryPage, CustomerOverviewPage, CustomerReferralPage } from '../pages/CustomerPages.js';
 
 function ProtectedRoutes() {
   const auth = useAuth();
@@ -333,9 +333,11 @@ export function App() {
           <Route path="p/customer/overview" element={<PermissionRoute permission="customer.customers.read"><CustomerOverviewPage /></PermissionRoute>} />
           <Route path="p/customer/customers" element={<PermissionRoute permission="customer.customers.read"><CustomerDirectoryPage /></PermissionRoute>} />
           <Route path="p/customer/customers/:userId" element={<PermissionRoute permission="customer.customers.read"><CustomerDetailPage /></PermissionRoute>} />
+          <Route path="p/customer/referrals" element={<PermissionRoute permission="customer.referral.read"><CustomerReferralPage /></PermissionRoute>} />
           <Route path="p/pepsa-payment/transactions" element={<PermissionRoute permission="payment.transactions.read"><PaymentTransactionsPage /></PermissionRoute>} />
           <Route path="p/pepsa-payment/transactions/:transactionId" element={<PermissionRoute permission="payment.transactions.read"><PaymentTransactionDetailPage /></PermissionRoute>} />
           <Route path="p/pepsa-payment/ledger" element={<PermissionRoute permission="payment.ledger.read"><PaymentLedgerPage /></PermissionRoute>} />
+          <Route path="p/pepsa-payment/ledger/:journalId" element={<PermissionRoute permission="payment.ledger.read"><PaymentLedgerDetailPage /></PermissionRoute>} />
           <Route path="p/pepsa-payment/levies" element={<PermissionRoute permission="payment.levies.read"><PaymentLeviesPage /></PermissionRoute>} />
           <Route path="p/pepsa-payment/reconciliation" element={<PermissionRoute permission="payment.reconciliation.read"><PaymentReconciliationPage /></PermissionRoute>} />
           <Route path="p/pepsa-payment/settlements" element={<PermissionRoute permission="payment.settlements.read"><PaymentSettlementsPage /></PermissionRoute>} />

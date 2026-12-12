@@ -1471,6 +1471,12 @@ export function BusinessDetailPage() {
             <SectionCard eyebrow="Profile" title="Company" description="Loaded from the businesses list operation.">
               <dl className="review-details">
                 <div>
+                  <dt>Business name</dt>
+                  <dd>{business.legalName ?? business.name}</dd>
+                </div>
+                {business.businessType ? <div><dt>Business type</dt><dd>{business.businessType.replaceAll('_', ' ')}</dd></div> : null}
+                {business.rcNumber ? <div><dt>Registration number</dt><dd>{business.rcNumber}</dd></div> : null}
+                <div>
                   <dt>Status</dt>
                   <dd>
                     <StatusBadge value={business.status} />
@@ -1485,6 +1491,19 @@ export function BusinessDetailPage() {
                   <dt>Payment</dt>
                   <dd>{business.paymentMethod ?? 'INSTANT'}</dd>
                 </div>
+                <div>
+                  <dt>Environment</dt>
+                  <dd>{business.environment}</dd>
+                </div>
+                <div>
+                  <dt>API access</dt>
+                  <dd>{business.apiAccessStatus}</dd>
+                </div>
+                <div>
+                  <dt>Rate limit tier</dt>
+                  <dd>{business.rateLimitTier}</dd>
+                </div>
+                {business.website ? <div><dt>Website</dt><dd>{business.website}</dd></div> : null}
                 <div>
                   <dt>Joined</dt>
                   <dd>{formatDate(business.createdAt)}</dd>
@@ -1784,6 +1803,18 @@ export function TransactionDetailPage() {
                   )}
                 </dd>
               </div>
+            </dl>
+          </SectionCard>
+          <SectionCard eyebrow="Transaction" title="Complete movement information">
+            <dl className="review-details">
+              <div><dt>Direction / type</dt><dd>{transaction.type}</dd></div>
+              <div><dt>Category</dt><dd>{transaction.category}</dd></div>
+              <div><dt>Status</dt><dd><StatusBadge value={transaction.status} /></dd></div>
+              <div><dt>Amount</dt><dd>{formatMoney(Number(transaction.amount), transaction.currency)}</dd></div>
+              <div><dt>Currency</dt><dd>{transaction.currency}</dd></div>
+              <div><dt>Environment</dt><dd>{transaction.environment}</dd></div>
+              <div><dt>Business</dt><dd>{transaction.business.name}</dd></div>
+              <div><dt>Created</dt><dd>{formatDate(transaction.createdAt)}</dd></div>
             </dl>
           </SectionCard>
         </>
