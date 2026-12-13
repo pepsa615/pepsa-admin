@@ -145,16 +145,23 @@ type DataPageProps = {
   advancedFilters?: boolean;
 };
 
-function rowsAtRoot(value: unknown, root?: string) {
-  if (!root) return asRecords(value);
+export function rowsAtRoot(value: unknown, root?: string) {
   let current = value;
-  for (let depth = 0; depth < 3; depth += 1) {
-    if (!current || typeof current !== 'object') break;
-    const nested = (current as JsonRecord)[root];
-    if (Array.isArray(nested)) return nested as JsonRecord[];
-    current = nested;
+  for (let depth = 0; depth < 5; depth += 1) {
+    if (Array.isArray(current)) return current as JsonRecord[];
+    if (!current || typeof current !== 'object') return [];
+
+    const record = current as JsonRecord;
+    const directRows = asRecords(record);
+    if (directRows.length > 0) return directRows;
+
+    const next = root && record[root] !== undefined
+      ? record[root]
+      : record.data ?? record.result ?? record.payload;
+    if (next === undefined || next === current) return [];
+    current = next;
   }
-  return asRecords(value);
+  return [];
 }
 
 function FinanceDataPage({
@@ -355,7 +362,6 @@ export const PaymentTransactionsPage = () => (
     title="Transactions"
     description="Search masked payment transactions with references, fees, levy attribution, and status."
     operation="finance-transactions"
-    root="data"
     advancedFilters
     linkColumn="Reference"
     linkTo={(row) => {

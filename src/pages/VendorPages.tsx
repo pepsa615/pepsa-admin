@@ -451,7 +451,7 @@ function provisioningMessage(value?: string) {
         text.slice(0, jsonStart).trim() ||
         text;
     } catch {
-      text = text.replace(/[{}\[\]"]/g, ' ').replace(/\s+/g, ' ').trim();
+      text = text.replace(/[{}[\]"]/g, ' ').replace(/\s+/g, ' ').trim();
     }
   }
   const lower = text.toLowerCase();
