@@ -155,9 +155,10 @@ export function rowsAtRoot(value: unknown, root?: string) {
     const directRows = asRecords(record);
     if (directRows.length > 0) return directRows;
 
-    const next = root && record[root] !== undefined
-      ? record[root]
-      : record.data ?? record.result ?? record.payload;
+    const next =
+      root && record[root] !== undefined
+        ? record[root]
+        : (record.data ?? record.result ?? record.payload);
     if (next === undefined || next === current) return [];
     current = next;
   }
@@ -198,7 +199,8 @@ function FinanceDataPage({
     const form = new FormData(event.currentTarget);
     const next = new URLSearchParams();
     for (const [key, val] of searchParams) {
-      if (!['q', 'search', 'status', 'type', 'direction', 'platformId', 'from', 'to'].includes(key)) next.set(key, val);
+      if (!['q', 'search', 'status', 'type', 'direction', 'platformId', 'from', 'to'].includes(key))
+        next.set(key, val);
     }
     const q = String(form.get('q') ?? '').trim();
     const status = String(form.get('status') ?? '').trim();
@@ -216,7 +218,8 @@ function FinanceDataPage({
   const clearFilters = () => {
     const next = new URLSearchParams();
     for (const [key, val] of searchParams) {
-      if (!['q', 'search', 'status', 'type', 'direction', 'platformId', 'from', 'to'].includes(key)) next.set(key, val);
+      if (!['q', 'search', 'status', 'type', 'direction', 'platformId', 'from', 'to'].includes(key))
+        next.set(key, val);
     }
     navigate({ pathname: location.pathname, search: next.toString() ? `?${next}` : '' });
   };
@@ -265,7 +268,11 @@ function FinanceDataPage({
               <>
                 <label>
                   Type
-                  <input name="type" placeholder="Transfer, deposit…" defaultValue={advancedDefaults.type} />
+                  <input
+                    name="type"
+                    placeholder="Transfer, deposit…"
+                    defaultValue={advancedDefaults.type}
+                  />
                 </label>
                 <label>
                   Direction
@@ -277,10 +284,20 @@ function FinanceDataPage({
                 </label>
                 <label>
                   Platform
-                  <input name="platformId" placeholder="Platform UUID" defaultValue={advancedDefaults.platformId} />
+                  <input
+                    name="platformId"
+                    placeholder="Platform UUID"
+                    defaultValue={advancedDefaults.platformId}
+                  />
                 </label>
-                <label>From<input name="from" type="date" defaultValue={advancedDefaults.from} /></label>
-                <label>To<input name="to" type="date" defaultValue={advancedDefaults.to} /></label>
+                <label>
+                  From
+                  <input name="from" type="date" defaultValue={advancedDefaults.from} />
+                </label>
+                <label>
+                  To
+                  <input name="to" type="date" defaultValue={advancedDefaults.to} />
+                </label>
               </>
             ) : null}
             <div className="filter-actions">
@@ -373,8 +390,8 @@ export const PaymentTransactionsPage = () => (
       ['Platform', ['platform_name']],
       ['Type', ['type']],
       ['Scope', ['transfer_scope']],
-      ['Recipient / sender', ['destination_account_name', 'destination_account_number']],
-      ['Bank', ['destination_bank_name']],
+      ['Depositor / recipient', ['destination_account_name', 'destination_account_number']],
+      ['Sending / receiving bank', ['destination_bank_name']],
       ['Principal', ['amount']],
       ['Fee', ['transfer_fee']],
       ['EMTL', ['statutory_levy']],
@@ -417,18 +434,28 @@ export function PaymentLedgerDetailPage() {
     [journalId],
   );
   const journal = asRecords(result.data)[0];
-  const entries = journal && Array.isArray(journal.entries) ? (journal.entries as JsonRecord[]) : [];
+  const entries =
+    journal && Array.isArray(journal.entries) ? (journal.entries as JsonRecord[]) : [];
   return (
     <Page
       eyebrow="Pepsa Pay · Ledger"
       title={journal ? value(journal, ['reference', 'journal_id']) : 'Ledger journal'}
       description="Balanced journal details and account postings for transaction tracing."
-      action={<Link className="button secondary" to="/p/pepsa-payment/ledger">Back to ledger</Link>}
+      action={
+        <Link className="button secondary" to="/p/pepsa-payment/ledger">
+          Back to ledger
+        </Link>
+      }
     >
-      {result.loading ? <LoadingState /> : result.error ? (
+      {result.loading ? (
+        <LoadingState />
+      ) : result.error ? (
         <ErrorState error={result.error} retry={() => void result.reload()} />
       ) : !journal ? (
-        <ErrorState error={new Error('Ledger journal not found')} retry={() => void result.reload()} />
+        <ErrorState
+          error={new Error('Ledger journal not found')}
+          retry={() => void result.reload()}
+        />
       ) : (
         <>
           <div className="metric-grid payment-amount-grid">
@@ -437,19 +464,37 @@ export function PaymentLedgerDetailPage() {
             <Metric label="Reference" value={value(journal, ['reference'])} />
             <Metric label="Posted" value={value(journal, ['posted_at'])} />
           </div>
-          <SectionCard title="Description"><p>{value(journal, ['description'])}</p></SectionCard>
+          <SectionCard title="Description">
+            <p>{value(journal, ['description'])}</p>
+          </SectionCard>
           <div className="table-panel">
             <TableToolbar summary={`${entries.length} posting${entries.length === 1 ? '' : 's'}`} />
             <table aria-label="Ledger postings">
-              <thead><tr><th>Account</th><th>Direction</th><th>Amount</th></tr></thead>
+              <thead>
+                <tr>
+                  <th>Account</th>
+                  <th>Direction</th>
+                  <th>Amount</th>
+                </tr>
+              </thead>
               <tbody>
-                {entries.length ? entries.map((entry, index) => (
-                  <tr key={`${value(entry, ['entry_id', 'id'])}-${index}`}>
-                    <td>{value(entry, ['account_name', 'account_code'])}</td>
-                    <td><StatusBadge value={value(entry, ['direction'])} /></td>
-                    <td>{value(entry, ['amount'])}</td>
-                  </tr>
-                )) : <EmptyTable colSpan={3} title="No postings" description="This journal has no visible entries." />}
+                {entries.length ? (
+                  entries.map((entry, index) => (
+                    <tr key={`${value(entry, ['entry_id', 'id'])}-${index}`}>
+                      <td>{value(entry, ['account_name', 'account_code'])}</td>
+                      <td>
+                        <StatusBadge value={value(entry, ['direction'])} />
+                      </td>
+                      <td>{value(entry, ['amount'])}</td>
+                    </tr>
+                  ))
+                ) : (
+                  <EmptyTable
+                    colSpan={3}
+                    title="No postings"
+                    description="This journal has no visible entries."
+                  />
+                )}
               </tbody>
             </table>
           </div>
@@ -527,6 +572,7 @@ export function PaymentTransactionDetailPage() {
     [transactionId],
   );
   const tx = result.data;
+  const isDeposit = value(tx ?? {}, ['type']) === 'deposit';
 
   return (
     <Page
@@ -576,7 +622,10 @@ export function PaymentTransactionDetailPage() {
                 <dd>{value(tx, ['narration'])}</dd>
               </dl>
             </SectionCard>
-            <SectionCard title="Provider" description="Masked destination and provider references.">
+            <SectionCard
+              title="Counterparty"
+              description="Verified depositor or recipient and provider references."
+            >
               <dl>
                 <dt>Provider reference</dt>
                 <dd>{value(tx, ['provider_reference'])}</dd>
@@ -584,12 +633,20 @@ export function PaymentTransactionDetailPage() {
                 <dd>{value(tx, ['provider_response_code'])}</dd>
                 <dt>Provider response</dt>
                 <dd>{value(tx, ['provider_response_message'])}</dd>
-                <dt>Destination account</dt>
+                <dt>{isDeposit ? 'Depositor account' : 'Recipient account'}</dt>
                 <dd>{value(tx, ['destination_account_number'])}</dd>
-                <dt>Recipient / sender</dt>
+                <dt>{isDeposit ? 'Depositor' : 'Recipient'}</dt>
                 <dd>{value(tx, ['destination_account_name'])}</dd>
-                <dt>Destination bank</dt>
+                <dt>{isDeposit ? 'Sending bank' : 'Receiving bank'}</dt>
                 <dd>{value(tx, ['destination_bank_name'])}</dd>
+                <dt>Bank code</dt>
+                <dd>{value(tx, ['destination_bank_code'])}</dd>
+                {value(tx, ['type']) === 'reversal' ? (
+                  <>
+                    <dt>Original transaction</dt>
+                    <dd>{value(tx, ['related_transaction_id'])}</dd>
+                  </>
+                ) : null}
                 <dt>Balance before</dt>
                 <dd>{value(tx, ['balance_before'])}</dd>
                 <dt>Balance after</dt>
