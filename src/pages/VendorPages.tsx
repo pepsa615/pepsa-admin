@@ -878,6 +878,7 @@ export function VendorDirectoryPage() {
                 [
                   'Vendor',
                   'Email',
+                  'Phone',
                   'Lifecycle',
                   'Payment account',
                   'Orders',
@@ -889,6 +890,7 @@ export function VendorDirectoryPage() {
                   .map((vendor) => [
                     vendor.businessName,
                     vendor.email,
+                    vendor.phone,
                     vendor.status,
                     vendor.paymentProvisioning,
                     vendor._count.orders,
