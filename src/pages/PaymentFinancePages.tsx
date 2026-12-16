@@ -481,7 +481,14 @@ export function PaymentLedgerDetailPage() {
                 {entries.length ? (
                   entries.map((entry, index) => (
                     <tr key={`${value(entry, ['entry_id', 'id'])}-${index}`}>
-                      <td>{value(entry, ['account_name', 'account_code'])}</td>
+                      <td>
+                        <strong>{value(entry, ['account_name', 'account_code']) !== '—'
+                          ? value(entry, ['account_name', 'account_code'])
+                          : value((entry.account as JsonRecord | undefined) ?? {}, ['name', 'code'])}</strong>
+                        <small className="table-subvalue">
+                          {value((entry.account as JsonRecord | undefined) ?? {}, ['code', 'account_id'])}
+                        </small>
+                      </td>
                       <td>
                         <StatusBadge value={value(entry, ['direction'])} />
                       </td>

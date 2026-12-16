@@ -939,6 +939,14 @@ textarea:hover {
   font-size: 0.75rem;
 }
 
+.table-subvalue {
+  display: block;
+  margin-top: 0.2rem;
+  color: var(--muted);
+  font-size: 0.72rem;
+  font-weight: 500;
+}
+
 .payment-amount-grid {
   grid-template-columns: repeat(2, minmax(12rem, 1fr));
 }
