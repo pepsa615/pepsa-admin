@@ -171,7 +171,7 @@ const platformsNav: PlatformNav[] = [
       { to: '/p/pepsa-order/overview', label: 'Overview', permission: 'order.fleet.read', operation: 'fleet-health' },
       { to: '/p/pepsa-order/partners', label: 'Partners', permission: 'order.partners.read', operation: 'partners-list' },
       { to: '/p/pepsa-order/fleet', label: 'Fleet', permission: 'order.fleet.read', operation: 'fleet-riders' },
-      { to: '/p/pepsa-order/processing', label: 'Processing', permission: 'order.processing.read', operation: 'processing-pool' },
+      { to: '/p/pepsa-order/matching', label: 'Matching', permission: 'order.processing.read', operation: 'processing-pool' },
       { to: '/p/pepsa-order/dispatch', label: 'Dispatch', permission: 'order.dispatch.read', operation: 'dispatch-tasks' },
       { to: '/p/pepsa-order/policies', label: 'Policies', permission: 'order.operations.policies.read', operation: 'policies-active' },
       { to: '/p/pepsa-order/events', label: 'Events', permission: 'order.events.read', operation: 'events-list' },
