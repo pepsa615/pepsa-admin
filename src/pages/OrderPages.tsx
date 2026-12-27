@@ -171,7 +171,7 @@ export function OrderOverviewPage() {
           <div className="metric-grid">
             <Metric label="Fleet health" value={fleetStatus} note="Latest fleet-health response" />
             <Metric
-              label="Processing pool"
+              label="Matching pool"
               value={poolCount}
               note="Orders awaiting the next pipeline step"
             />
@@ -194,11 +194,11 @@ export function OrderOverviewPage() {
             </AnalyticsCard>
             <AnalyticsCard
               title="Queue volume"
-              description="Processing pool vs dispatch workload (row counts)"
+              description="Matching pool vs dispatch workload (row counts)"
             >
               <ComparisonBarChart
                 data={[
-                  { label: 'Processing pool', value: poolCount },
+                  { label: 'Matching pool', value: poolCount },
                   { label: 'Dispatch tasks', value: taskCount },
                 ]}
               />
@@ -217,10 +217,10 @@ export function OrderOverviewPage() {
                   <small>Fleet health is {fleetStatus.toLowerCase()}</small>
                 </div>
               </Link>
-              <Link to="/p/pepsa-order/processing">
+              <Link to="/p/pepsa-order/matching">
                 <span className="attention-icon warning">→</span>
                 <div>
-                  <strong>Processing pool</strong>
+                  <strong>Matching</strong>
                   <small>{poolCount} row{poolCount === 1 ? '' : 's'} in pool</small>
                 </div>
                 <b>{poolCount}</b>
@@ -1033,250 +1033,6 @@ export function OrderFleetPage() {
             }
           }}
         />
-      ) : null}
-    </Page>
-  );
-}
-
-export function OrderProcessingPage() {
-  const auth = useAuth();
-  const pool = useAsync(() => api.operation<unknown>(PLATFORM, 'processing-pool'), []);
-  const [runId, setRunId] = useState('');
-  const [batchId, setBatchId] = useState('');
-  const [detail, setDetail] = useState<JsonRecord>();
-  const [action, setAction] = useState<'automatic' | 'optimize' | 'manual'>();
-  const [manualRiderId, setManualRiderId] = useState('');
-  const [manualShipmentIds, setManualShipmentIds] = useState('');
-  const [error, setError] = useState('');
-  const rows = asRecords(pool.data);
-  const poolTotal = paginatedTotal(pool.data, rows.length);
-  const assignmentRows = asRecords(detail?.assignments ?? detail?.batches);
-  return (
-    <Page
-      eyebrow="Pepsa Order"
-      title="Processing"
-      description="Inspect the processing pool and start automatic, optimize, or manual runs."
-      action={
-        <div className="inline-actions">
-          {auth.can('order.processing.run') ? (
-            <>
-              <button className="button secondary" onClick={() => setAction('automatic')}>
-                Run automatic
-              </button>
-              <button className="button secondary" onClick={() => setAction('optimize')}>
-                Run optimize
-              </button>
-            </>
-          ) : null}
-          {auth.can('order.processing.manual') ? (
-            <button className="button primary" onClick={() => setAction('manual')}>
-              Run manual
-            </button>
-          ) : null}
-        </div>
-      }
-    >
-      {pool.loading ? (
-        <LoadingState />
-      ) : pool.error ? (
-        <ErrorState error={pool.error} retry={pool.reload} />
-      ) : !rows.length ? (
-        <EmptyState title="Empty pool" description="No processing pool rows in this environment." />
-      ) : (
-        <>
-          {poolTotal > rows.length ? (
-            <p className="muted">
-              Showing {rows.length} of {poolTotal} processing-pool shipments on this page.
-            </p>
-          ) : null}
-          <div className="table-panel">
-            <table aria-label="Processing pool">
-              <thead>
-                <tr>
-                  <th>Shipment</th>
-                  <th>Reference</th>
-                  <th>Status</th>
-                  <th>Eligible</th>
-                  <th>Timing</th>
-                  <th>State</th>
-                  <th>Hold</th>
-                  <th>Next action</th>
-                </tr>
-              </thead>
-              <tbody>
-                {rows.map((row, index) => (
-                  <tr key={String(row.shipmentId ?? index)}>
-                    <td>
-                      <code>{scalar(row.shipmentId)}</code>
-                    </td>
-                    <td>{scalar(row.externalReference)}</td>
-                    <td>
-                      <StatusBadge value={String(row.status ?? 'UNKNOWN')} />
-                    </td>
-                    <td>{formatMaybeDate(row.eligibleAt)}</td>
-                    <td>{scalar(row.timing)}</td>
-                    <td>{scalar(row.state)}</td>
-                    <td>{scalar(row.holdCode)}</td>
-                    <td>{scalar(row.nextAction)}</td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
-          </div>
-        </>
-      )}
-      <h2 className="section-title">Inspect</h2>
-      <div className="filter-bar">
-        <label>
-          Run ID
-          <input value={runId} onChange={(event) => setRunId(event.target.value)} />
-        </label>
-        <button
-          className="button secondary"
-          disabled={!runId.trim()}
-          onClick={() => {
-            setError('');
-            void api
-              .operation<JsonRecord>(
-                PLATFORM,
-                'processing-run-get',
-                `?${new URLSearchParams({ runId: runId.trim() })}`,
-              )
-              .then(setDetail)
-              .catch((cause) => setError(cause instanceof Error ? cause.message : 'Load failed'));
-          }}
-        >
-          Load run
-        </button>
-        <label>
-          Batch ID
-          <input value={batchId} onChange={(event) => setBatchId(event.target.value)} />
-        </label>
-        <button
-          className="button secondary"
-          disabled={!batchId.trim()}
-          onClick={() => {
-            void api
-              .operation<JsonRecord>(
-                PLATFORM,
-                'processing-batch-get',
-                `?${new URLSearchParams({ batchId: batchId.trim() })}`,
-              )
-              .then(setDetail)
-              .catch((cause) => setError(cause instanceof Error ? cause.message : 'Load failed'));
-          }}
-        >
-          Load batch
-        </button>
-      </div>
-      {error ? <p className="form-error">{error}</p> : null}
-      {detail ? (
-        <>
-          <DetailPanel
-            title="Run / batch detail"
-            entries={Object.entries(detail)
-              .filter(([key]) => key !== 'assignments' && key !== 'batches')
-              .slice(0, 12)
-              .map(([label, value]) => ({
-                label,
-                value:
-                  typeof value === 'object' && value !== null
-                    ? Array.isArray(value)
-                      ? `${value.length} items`
-                      : 'object'
-                    : scalar(value),
-              }))}
-          />
-          {assignmentRows.length ? (
-            <div className="table-panel">
-              <table aria-label="Assignments">
-                <thead>
-                  <tr>
-                    <th>Rider</th>
-                    <th>Shipments</th>
-                    <th>Status</th>
-                  </tr>
-                </thead>
-                <tbody>
-                  {assignmentRows.map((row, index) => (
-                    <tr key={String(row.riderId ?? row.id ?? index)}>
-                      <td>{scalar(row.riderId ?? row.rider)}</td>
-                      <td>
-                        {Array.isArray(row.shipmentIds)
-                          ? row.shipmentIds.map(String).join(', ')
-                          : scalar(row.shipmentId ?? row.count)}
-                      </td>
-                      <td>
-                        <StatusBadge value={String(row.status ?? '—')} />
-                      </td>
-                    </tr>
-                  ))}
-                </tbody>
-              </table>
-            </div>
-          ) : null}
-        </>
-      ) : null}
-      {action ? (
-        <ReasonModal
-          title={`Start ${action} run`}
-          description="Attributed processing mutations require a business reason."
-          confirmLabel="Start run"
-          error={error}
-          onClose={() => setAction(undefined)}
-          onSubmit={async (reason) => {
-            try {
-              const operation =
-                action === 'automatic'
-                  ? 'processing-run-automatic'
-                  : action === 'optimize'
-                    ? 'processing-run-optimize'
-                    : 'processing-run-manual';
-              const payload =
-                action === 'manual'
-                  ? {
-                      assignments: [
-                        {
-                          riderId: manualRiderId.trim(),
-                          shipmentIds: manualShipmentIds
-                            .split(/[\s,]+/)
-                            .map((entry) => entry.trim())
-                            .filter(Boolean),
-                        },
-                      ],
-                    }
-                  : {};
-              await api.mutate(PLATFORM, operation, reason, payload);
-              setAction(undefined);
-              await pool.reload({ soft: true });
-            } catch (cause) {
-              setError(cause instanceof Error ? cause.message : 'Run failed');
-            }
-          }}
-        >
-          {action === 'manual' ? (
-            <>
-              <label>
-                Rider ID
-                <input
-                  aria-label="Manual rider ID"
-                  value={manualRiderId}
-                  onChange={(event) => setManualRiderId(event.target.value)}
-                />
-              </label>
-              <label>
-                Shipment IDs
-                <textarea
-                  aria-label="Manual shipment IDs"
-                  rows={3}
-                  value={manualShipmentIds}
-                  onChange={(event) => setManualShipmentIds(event.target.value)}
-                  placeholder="Comma or whitespace separated UUIDs"
-                />
-              </label>
-            </>
-          ) : null}
-        </ReasonModal>
       ) : null}
     </Page>
   );

@@ -26,8 +26,8 @@ import {
   OrderOverviewPage,
   OrderPartnersPage,
   OrderPoliciesPage,
-  OrderProcessingPage,
 } from '../pages/OrderPages.js';
+import { OrderMatchingPage } from '../pages/MatchingPage.js';
 import {
   PaymentCheckoutPage,
   PaymentKycPage,
@@ -281,10 +281,18 @@ export function App() {
             }
           />
           <Route
+            path="p/pepsa-order/matching"
+            element={
+              <PermissionRoute permission="order.processing.read">
+                <OrderMatchingPage />
+              </PermissionRoute>
+            }
+          />
+          <Route
             path="p/pepsa-order/processing"
             element={
               <PermissionRoute permission="order.processing.read">
-                <OrderProcessingPage />
+                <OrderMatchingPage />
               </PermissionRoute>
             }
           />

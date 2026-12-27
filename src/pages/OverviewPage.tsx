@@ -538,7 +538,7 @@ export function OverviewPage() {
         orderPool.data === undefined &&
         orderTasks.loading &&
         orderTasks.data === undefined ? (
-          <AnalyticsCard title="Order operations" description="Processing pool and dispatch">
+          <AnalyticsCard title="Order operations" description="Matching pool and dispatch">
             <LoadingState label="Loading order operations" />
           </AnalyticsCard>
         ) : canOrder &&
@@ -546,7 +546,7 @@ export function OverviewPage() {
           !orderPool.data &&
           !orderTasks.data &&
           !orderHealth.data ? (
-          <AnalyticsCard title="Order operations" description="Processing pool and dispatch">
+          <AnalyticsCard title="Order operations" description="Matching pool and dispatch">
             <SourceError
               title="Order operations unavailable"
               error={orderHealth.error ?? orderPool.error ?? orderTasks.error ?? new Error('Request failed')}
@@ -561,7 +561,7 @@ export function OverviewPage() {
           <AnalyticsCard title="Order operations" description="Loaded processing pool vs dispatch tasks">
             <ComparisonBarChart
               data={[
-                { label: 'Processing pool', value: poolRows.length },
+                { label: 'Matching pool', value: poolRows.length },
                 { label: 'Dispatch tasks', value: taskRows.length },
               ]}
             />

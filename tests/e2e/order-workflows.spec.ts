@@ -26,6 +26,15 @@ const orderOperations = [
   { key: 'fleet-riders', method: 'GET', permission: 'order.fleet.read', risk: 'low' },
   { key: 'fleet-refresh', method: 'POST', permission: 'order.fleet.sync', risk: 'medium' },
   { key: 'processing-pool', method: 'GET', permission: 'order.processing.read', risk: 'low' },
+  { key: 'processing-runs', method: 'GET', permission: 'order.processing.read', risk: 'low' },
+  { key: 'processing-batches', method: 'GET', permission: 'order.processing.read', risk: 'low' },
+  {
+    key: 'processing-fleet-eligibility',
+    method: 'GET',
+    permission: 'order.processing.read',
+    risk: 'low',
+  },
+  { key: 'processing-health', method: 'GET', permission: 'order.processing.read', risk: 'low' },
   { key: 'dispatch-tasks', method: 'GET', permission: 'order.dispatch.read', risk: 'low' },
   { key: 'metrics-read', method: 'GET', permission: 'order.events.read', risk: 'low' },
   { key: 'catalog-read', method: 'GET', permission: 'order.catalog.read', risk: 'low' },
@@ -131,7 +140,17 @@ async function mockOrderApi(page: Page, permissions: string[]) {
     if (path.endsWith('/operations/pepsa-order/fleet-health'))
       return json(route, { data: { status: 'healthy', ridersOnline: 12 } });
     if (path.endsWith('/operations/pepsa-order/processing-pool'))
-      return json(route, { data: { items: [{ id: 'pool-1', status: 'READY' }] } });
+      return json(route, { data: { items: [], total: 0, page: 1, pageSize: 25 } });
+    if (path.endsWith('/operations/pepsa-order/processing-runs'))
+      return json(route, { data: { items: [], total: 0 } });
+    if (path.endsWith('/operations/pepsa-order/processing-batches'))
+      return json(route, { data: { items: [], total: 0 } });
+    if (path.endsWith('/operations/pepsa-order/processing-fleet-eligibility'))
+      return json(route, { data: { items: [], eligible: 0, online: 0 } });
+    if (path.endsWith('/operations/pepsa-order/processing-health'))
+      return json(route, {
+        data: { status: 'ok', zeroState: true, counts: { runs: 0, batches: 0, assignments: 0 } },
+      });
     if (path.endsWith('/operations/pepsa-order/dispatch-tasks'))
       return json(route, {
         data: {
@@ -219,7 +238,7 @@ test('pepsa-order overview read and fleet refresh mutation', async ({ page }) =>
   await expect(page.getByRole('heading', { name: 'Order overview' })).toBeVisible();
   await expect(page.getByText('Fleet health')).toBeVisible();
   await expect(page.getByText('healthy').first()).toBeVisible();
-  await expect(page.getByText('Processing pool')).toBeVisible();
+  await expect(page.getByText('Matching pool')).toBeVisible();
   await expect(page.getByText('Dispatch tasks')).toBeVisible();
   await expect(page.getByRole('link', { name: 'Order overview' })).toBeVisible();
   await expect(page.getByRole('link', { name: 'Fleet' })).toBeVisible();
@@ -294,4 +313,18 @@ test('pepsa-order credentials-issue mutation requires approvalId', async ({ page
     });
   expect(issueIdempotencyKey).toBeTruthy();
   await expect(page.getByText('Credential issue submitted.')).toBeVisible();
+});
+
+test('matching board shows the honest zero-state when inflow is empty', async ({ page }) => {
+  test.setTimeout(60_000);
+  await mockOrderApi(page, ['order.processing.read', 'order.dispatch.read']);
+  await page.goto('/p/pepsa-order/matching');
+  await expect(page.getByRole('heading', { name: 'Matching' })).toBeVisible();
+  await expect(
+    page.getByText('No orders have entered order inflow yet in this environment.'),
+  ).toBeVisible();
+  await expect(page.getByRole('link', { name: 'Matching' })).toBeVisible();
+  // Legacy route keeps working.
+  await page.goto('/p/pepsa-order/processing');
+  await expect(page.getByRole('heading', { name: 'Matching' })).toBeVisible();
 });
