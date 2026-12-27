@@ -158,7 +158,7 @@ const platformsNav: PlatformNav[] = [
       { to: '/p/vendor/fees', label: 'Fee policies', permission: 'vendor.fees.read', operation: 'fee-policies-list' },
       { to: '/p/vendor/exceptions', label: 'Exceptions', permission: 'vendor.exceptions.operate', operation: 'exceptions-read' },
       { to: '/p/vendor/external-orders', label: 'External orders', permission: 'vendor.external-orders.read', operation: 'external-batches-list' },
-      { to: '/p/vendor/external-settlements', label: 'External settlements', permission: 'vendor.external-settlements.read', operation: 'external-settlements-list' },
+      { to: '/p/vendor/external-settlements', label: 'External settlements', permission: 'vendor.external-orders.read', operation: 'external-settlement-list' },
       { to: '/p/vendor/audit', label: 'Audit', permission: 'vendor.audit.read', operation: 'audit-read' },
     ],
   },

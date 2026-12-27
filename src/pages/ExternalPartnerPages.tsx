@@ -41,7 +41,7 @@ export const num = (value: unknown): number => {
 };
 
 export const partnerIdOf = (row: JsonRecord) => pickString(row, 'partnerId', 'id') ?? '';
-export const vendorIdOf = (row: JsonRecord) => pickString(row, 'vendorId', 'id') ?? '';
+export const vendorIdOf = (row: JsonRecord) => pickString(row, 'vendorId', 'tenantId', 'id') ?? '';
 export const dispatcherIdOf = (row: JsonRecord) => pickString(row, 'dispatcherId', 'id') ?? '';
 export const batchIdOf = (row: JsonRecord) =>
   pickString(row, 'batchId', 'generationBatchId', 'externalOrderBatchId', 'id') ?? '';
@@ -102,7 +102,7 @@ export interface UnsettledBatchGroup {
 export function groupUnsettledOrders(orders: JsonRecord[]): UnsettledBatchGroup[] {
   const groups = new Map<string, UnsettledBatchGroup>();
   for (const order of orders) {
-    if (order.settled === true) continue;
+    if (order.settled === true || order.settlementStatus === 'SETTLED') continue;
     const batchId = batchIdOf(order);
     const amount = num(order.amountMinor ?? order.amountPerOrderMinor);
     const existing = groups.get(batchId);
@@ -138,15 +138,21 @@ const partnerLabel = (row: JsonRecord) => pickString(row, 'name') ?? partnerIdOf
 
 export function ExternalOrdersPage() {
   const auth = useAuth();
-  const canCreate = auth.can('vendor.external-orders.create');
+  const canCreate = auth.can('vendor.external-orders.manage');
   const partners = usePartners();
   const vendors = useVendors();
-  const batches = useAsync(
-    () => api.operation<unknown>(VENDOR_PLATFORM, 'external-batches-list'),
-    [],
-  );
   const [partnerId, setPartnerId] = useState('');
   const [vendorId, setVendorId] = useState('');
+  const batchesQuery = useMemo(() => {
+    const params = new URLSearchParams({ pageSize: '100' });
+    if (vendorId) params.set('vendorId', vendorId);
+    if (partnerId) params.set('partnerId', partnerId);
+    return `?${params}`;
+  }, [vendorId, partnerId]);
+  const batches = useAsync(
+    () => api.operation<unknown>(VENDOR_PLATFORM, 'external-batches-list', batchesQuery),
+    [batchesQuery],
+  );
   const [dispatcherId, setDispatcherId] = useState('');
   const [count, setCount] = useState('100');
   const [amount, setAmount] = useState('');
@@ -204,7 +210,7 @@ export function ExternalOrdersPage() {
         {!canCreate ? (
           <p className="muted">
             You can view external order batches. Generating orders requires the
-            vendor.external-orders.create permission.
+            vendor.external-orders.manage permission.
           </p>
         ) : partners.loading || vendors.loading ? (
           <LoadingState />
@@ -463,7 +469,7 @@ export function ExternalOrdersPage() {
 
 export function ExternalSettlementsPage() {
   const auth = useAuth();
-  const canCreate = auth.can('vendor.external-settlements.create');
+  const canCreate = auth.can('vendor.external-orders.manage');
   const partners = usePartners();
   const vendors = useVendors();
   const [vendorId, setVendorId] = useState('');
@@ -478,7 +484,7 @@ export function ExternalSettlementsPage() {
   const [message, setMessage] = useState('');
 
   const unsettledQuery = useMemo(() => {
-    const params = new URLSearchParams({ settled: 'false' });
+    const params = new URLSearchParams({ settled: 'false', pageSize: '100' });
     if (vendorId) params.set('vendorId', vendorId);
     if (partnerId) params.set('partnerId', partnerId);
     return `?${params}`;
@@ -488,8 +494,13 @@ export function ExternalSettlementsPage() {
     [unsettledQuery],
   );
   const settlements = useAsync(
-    () => api.operation<unknown>(VENDOR_PLATFORM, 'external-settlements-list'),
-    [],
+    () =>
+      api.operation<unknown>(
+        VENDOR_PLATFORM,
+        'external-settlement-list',
+        unsettledQuery.replace('settled=false&', ''),
+      ),
+    [unsettledQuery],
   );
 
   const groups = groupUnsettledOrders(asRecords(unsettled.data));
@@ -631,7 +642,7 @@ export function ExternalSettlementsPage() {
       >
         {!canCreate ? (
           <p className="muted">
-            You can view settlements. Creating one requires the vendor.external-settlements.create
+            You can view settlements. Creating one requires the vendor.external-orders.manage
             permission.
           </p>
         ) : (
@@ -817,19 +828,26 @@ export function ExternalSettlementsPage() {
 
       {retryId ? (
         <ReasonModal
-          title="Retry pending settlement"
-          description={`Re-attempt settlement ${retryId.slice(0, 8)} with its original idempotency key. A pending settlement means the credit outcome was unknown — retry reconciles it, it never creates a second credit.`}
-          confirmLabel="Retry settlement"
+          title="Retry pending settlement — dual control"
+          description={`Re-attempt settlement ${retryId.slice(0, 8)} with its original idempotency key. A pending settlement means the credit outcome was unknown — retry reconciles it, it never creates a second credit. Retry is a critical operation: two independent approvals are required, then submit again with the identical payload — including the exact same business reason text — to execute.`}
+          confirmLabel="Submit for dual approval / execute"
           error={error}
           onClose={() => setRetryId('')}
           onSubmit={async (reason) => {
             try {
-              await api.mutate(VENDOR_PLATFORM, 'external-settlement-retry', reason, {
-                settlementId: retryId,
+              const outcome = await executeCriticalOperation({
+                platformKey: VENDOR_PLATFORM,
+                operation: 'external-settlement-retry',
                 reason,
+                payload: { settlementId: retryId, reason },
+                requesterId: auth.session?.user.id,
               });
               setRetryId('');
-              setMessage('Settlement retry submitted. Check history for its final status.');
+              setMessage(
+                outcome.status === 'requested'
+                  ? criticalRequestMessage('external-settlement-retry')
+                  : 'Settlement retry executed. Check history for its final status.',
+              );
               await reloadAll();
             } catch (cause) {
               setError(cause instanceof Error ? cause.message : 'Retry failed');

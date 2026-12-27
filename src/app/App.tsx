@@ -482,7 +482,7 @@ export function App() {
           <Route
             path="p/vendor/external-settlements"
             element={
-              <PermissionRoute permission="vendor.external-settlements.read">
+              <PermissionRoute permission="vendor.external-orders.read">
                 <ExternalSettlementsPage />
               </PermissionRoute>
             }
