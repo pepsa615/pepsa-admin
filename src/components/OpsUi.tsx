@@ -19,6 +19,11 @@ export function asRecords(value: unknown): JsonRecord[] {
       'events',
       'platforms',
       'partners',
+      'batches',
+      'orders',
+      'settlements',
+      'dispatchers',
+      'vendors',
     ]) {
       if (Array.isArray(record[key])) return record[key] as JsonRecord[];
     }
