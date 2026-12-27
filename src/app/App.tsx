@@ -1,6 +1,6 @@
-import { Navigate, Route, Routes } from 'react-router-dom';
+import { Navigate, Route, Routes, useLocation } from 'react-router-dom';
 import { AppShell } from '../components/AppShell.js';
-import { LoadingState, PermissionDeniedState } from '../components/States.js';
+import { ErrorBoundary, LoadingState, PermissionDeniedState } from '../components/States.js';
 import type { ReactNode } from 'react';
 import { AdministratorsPage } from '../pages/AdministratorsPage.js';
 import { AuditPage } from '../pages/AuditPage.js';
@@ -77,7 +77,12 @@ function ProtectedRoutes() {
 
 function PermissionRoute({ permission, children }: { permission: string; children: ReactNode }) {
   const auth = useAuth();
-  return auth.can(permission) ? children : <PermissionDeniedState />;
+  const location = useLocation();
+  if (!auth.can(permission)) return <PermissionDeniedState />;
+  // Contain any page render error inside the shell: one bad payload field
+  // must never blank the whole app (incl. the directory on Back). The
+  // pathname resetKey clears the error when navigating away.
+  return <ErrorBoundary resetKey={location.pathname}>{children}</ErrorBoundary>;
 }
 
 export function App() {

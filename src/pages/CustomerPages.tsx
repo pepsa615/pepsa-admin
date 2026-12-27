@@ -24,8 +24,11 @@ type CustomerSummary = {
   createdAt: string;
 };
 type CustomerDetail = CustomerSummary & {
-  dob: string;
-  gender: string;
+  // Nullable in CustomerBackendNode (ADMIN_CREATED customers have no
+  // dob/gender/wallet until activation/KYC/provisioning).
+  dob?: string;
+  gender?: string;
+  source?: string;
   emailVerified: boolean;
   phoneVerified: boolean;
   deactivatedAt?: string;
@@ -68,22 +71,119 @@ type CustomerDetail = CustomerSummary & {
   adminAuditEvents: Array<{ id: string; action: string; reason?: string; createdAt: string }>;
 };
 
-const money = (minor?: string, currency = 'NGN') =>
-  `${currency} ${(Number(minor ?? 0) / 100).toLocaleString(undefined, { minimumFractionDigits: 2 })}`;
-const humanize = (value?: string) => value?.replaceAll('_', ' ').toLowerCase() ?? '—';
-const date = (value?: string, withTime = false) => {
-  if (!value) return '—';
+const money = (minor?: string | number | null, currency?: string | null) => {
+  const amount = Number(minor ?? 0);
+  return `${currency || 'NGN'} ${(Number.isFinite(amount) ? amount / 100 : 0).toLocaleString(undefined, { minimumFractionDigits: 2 })}`;
+};
+const humanize = (value?: string | null) =>
+  typeof value === 'string' && value ? value.replaceAll('_', ' ').toLowerCase() : '—';
+const date = (value?: string | null, withTime = false) => {
+  if (!value || typeof value !== 'string') return '—';
   const parsed = new Date(value);
   if (Number.isNaN(parsed.getTime())) return '—';
   return withTime ? parsed.toLocaleString() : parsed.toLocaleDateString();
 };
-const initials = (name?: string) =>
-  (name ?? 'Customer')
+const initials = (name?: string | null) =>
+  (typeof name === 'string' && name.trim() ? name : 'Customer')
     .split(/\s+/)
     .filter(Boolean)
     .slice(0, 2)
     .map((part) => part[0]?.toUpperCase())
     .join('');
+
+
+// The customer backend detail payload is the source of truth and it does
+// not match the shape this page originally assumed: audit history arrives
+// as `adminAudits` (not `adminAuditEvents`), there is no `orderCount`,
+// and dob/gender/wallet fields are null for ADMIN_CREATED / sparse
+// customers. Reading `customer.adminAuditEvents.length` therefore threw
+// for every customer and, with no error boundary, blanked the whole app
+// (2026-12-28 Sandbox). Normalize at the boundary so rendering only ever
+// sees complete, non-null collections; one bad field degrades to a
+// placeholder instead of crashing the profile.
+const asRecord = (value: unknown): Record<string, unknown> =>
+  value && typeof value === 'object' ? (value as Record<string, unknown>) : {};
+const asArray = (value: unknown): Array<Record<string, unknown>> =>
+  Array.isArray(value) ? value.map(asRecord) : [];
+const asString = (value: unknown, fallback = ''): string =>
+  typeof value === 'string' ? value : value == null ? fallback : String(value);
+const asOptString = (value: unknown): string | undefined =>
+  typeof value === 'string' && value ? value : undefined;
+
+export function normalizeCustomerDetail(raw: unknown): CustomerDetail | undefined {
+  if (!raw || typeof raw !== 'object') return undefined;
+  const customer = asRecord(raw);
+  const orders = asArray(customer.orders).map((order) => ({
+    id: asString(order.id),
+    clientReferenceId: asString(order.clientReferenceId, asString(order.id)),
+    deliveryType: asString(order.deliveryType, 'unknown'),
+    orderStatus: asString(order.orderStatus, 'unknown'),
+    paymentStatus: asString(order.paymentStatus, 'unknown'),
+    pickupAddress: asString(order.pickupAddress, '—'),
+    deliveryAddress: asString(order.deliveryAddress, '—'),
+    amount: asString(order.amount, '0'),
+    currency: asString(order.currency, 'NGN'),
+    createdAt: asString(order.createdAt),
+  }));
+  const wallet = customer.customerWallet ? asRecord(customer.customerWallet) : undefined;
+  const auditEvents = customer.adminAuditEvents ?? customer.adminAudits;
+  return {
+    id: asString(customer.id),
+    fullName: asString(customer.fullName, 'Customer'),
+    email: asString(customer.email),
+    phone: asString(customer.phone),
+    isActive: customer.isActive !== false,
+    kycStatus: asString(customer.kycStatus, 'unknown'),
+    onboardingStatus: asString(customer.onboardingStatus, 'unknown'),
+    orderCount:
+      typeof customer.orderCount === 'number' ? customer.orderCount : orders.length,
+    walletStatus: asOptString(customer.walletStatus),
+    createdAt: asString(customer.createdAt),
+    dob: asOptString(customer.dob),
+    gender: asOptString(customer.gender),
+    source: asOptString(customer.source),
+    emailVerified: customer.emailVerified === true,
+    phoneVerified: customer.phoneVerified === true,
+    deactivatedAt: asOptString(customer.deactivatedAt),
+    lastLoginAt: asOptString(customer.lastLoginAt),
+    walletAccountNumber: asOptString(customer.walletAccountNumber),
+    walletAccountName: asOptString(customer.walletAccountName),
+    walletBankName: asOptString(customer.walletBankName),
+    walletCurrency: asOptString(customer.walletCurrency),
+    customerWallet: wallet
+      ? {
+          currency: asString(wallet.currency, 'NGN'),
+          availableBalanceMinor: asString(wallet.availableBalanceMinor, '0'),
+          ledgerBalanceMinor: asString(wallet.ledgerBalanceMinor, '0'),
+        }
+      : undefined,
+    refreshTokens: asArray(customer.refreshTokens).map((session) => ({
+      id: asString(session.id),
+      deviceName: asOptString(session.deviceName),
+      platform: asOptString(session.platform),
+      ip: asOptString(session.ip),
+      revoked: session.revoked === true,
+      lastUsedAt: asString(session.lastUsedAt),
+      expiresAt: asString(session.expiresAt),
+    })),
+    orders,
+    walletOperations: asArray(customer.walletOperations).map((operation) => ({
+      id: asString(operation.id),
+      type: asString(operation.type, 'unknown'),
+      status: asString(operation.status, 'unknown'),
+      amountMinor: asString(operation.amountMinor, '0'),
+      currency: asString(operation.currency, 'NGN'),
+      reference: asString(operation.reference, asString(operation.id)),
+      createdAt: asString(operation.createdAt),
+    })),
+    adminAuditEvents: asArray(auditEvents).map((event) => ({
+      id: asString(event.id),
+      action: asString(event.action, 'unknown'),
+      reason: asOptString(event.reason),
+      createdAt: asString(event.createdAt),
+    })),
+  };
+}
 
 // Admin-created customer order + dynamic virtual account (DVA) payment link.
 // Mirrors the customer backend internal contract; amount is major units.
@@ -208,13 +308,14 @@ export function CustomerOverviewPage() {
     () => api.operation<{ items: CustomerSummary[] }>(PLATFORM, 'customers-list'),
     [],
   );
-  const customers = list.data?.items ?? [];
+  const customers = (list.data?.items ?? []).filter(Boolean);
   const active = customers.filter((customer) => customer.isActive).length;
   const approved = customers.filter((customer) => customer.kycStatus === 'APPROVED').length;
   const pending = customers.filter((customer) => customer.kycStatus === 'PENDING').length;
-  const orders = customers.reduce((sum, customer) => sum + customer.orderCount, 0);
+  const orders = customers.reduce((sum, customer) => sum + (customer.orderCount ?? 0), 0);
   const kycCounts = customers.reduce<Record<string, number>>((counts, customer) => {
-    counts[customer.kycStatus] = (counts[customer.kycStatus] ?? 0) + 1;
+    const kyc = customer.kycStatus || 'unknown';
+    counts[kyc] = (counts[kyc] ?? 0) + 1;
     return counts;
   }, {});
   return (
@@ -452,11 +553,11 @@ export function CustomerDirectoryPage() {
                   <td>
                     <StatusBadge value={customer.kycStatus} />
                   </td>
-                  <td>{customer.orderCount}</td>
+                  <td>{customer.orderCount ?? 0}</td>
                   <td>
                     <StatusBadge value={customer.isActive ? 'active' : 'deactivated'} />
                   </td>
-                  <td>{new Date(customer.createdAt).toLocaleDateString()}</td>
+                  <td>{date(customer.createdAt)}</td>
                   <td>
                     <Link className="text-link" to={`/p/customer/customers/${customer.id}`}>
                       View customer
@@ -629,11 +730,13 @@ export function CustomerDetailPage() {
   const auth = useAuth();
   const { userId = '' } = useParams();
   const detail = useAsync(
-    () =>
-      api.operation<CustomerDetail>(
-        PLATFORM,
-        'customer-detail',
-        `?userId=${encodeURIComponent(userId)}`,
+    async () =>
+      normalizeCustomerDetail(
+        await api.operation<unknown>(
+          PLATFORM,
+          'customer-detail',
+          `?userId=${encodeURIComponent(userId)}`,
+        ),
       ),
     [userId],
   );
@@ -809,8 +912,8 @@ export function CustomerDetailPage() {
   };
   const customer = detail.data;
   const completedOrders =
-    customer?.orders.filter((order) => order.orderStatus.toLowerCase() === 'completed').length ?? 0;
-  const activeSessions = customer?.refreshTokens.filter((session) => !session.revoked).length ?? 0;
+    (customer?.orders ?? []).filter((order) => order.orderStatus?.toLowerCase() === 'completed').length ?? 0;
+  const activeSessions = (customer?.refreshTokens ?? []).filter((session) => !session.revoked).length ?? 0;
   return (
     <Page
       eyebrow="Customer operations"
