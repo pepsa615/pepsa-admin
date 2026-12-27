@@ -21,6 +21,7 @@ import { criticalRequestMessage, executeCriticalOperation } from '../core/critic
 import { formatDate } from '../core/format.js';
 import { useAsync } from '../core/useAsync.js';
 import { ComparisonBarChart } from '../components/Charts.js';
+import { minorToNairaInput, moneyMinor, parseNairaToMinor } from './ExternalPartnerPages.js';
 import { AnalyticsCard } from '../components/Analytics.js';
 
 const PLATFORM = 'pepsa-order';
@@ -266,6 +267,7 @@ export function OrderPartnersPage() {
     | 'authorize'
     | 'issue'
     | 'revoke'
+    | 'external-settings'
   >();
   const [partnerApiId, setPartnerApiId] = useState('');
   const [partnerName, setPartnerName] = useState('');
@@ -275,6 +277,9 @@ export function OrderPartnersPage() {
   const [costProfileId, setCostProfileId] = useState('');
   const [credentialId, setCredentialId] = useState('');
   const [oneTimeToken, setOneTimeToken] = useState('');
+  const [externalEnabled, setExternalEnabled] = useState(false);
+  const [defaultRate, setDefaultRate] = useState('');
+  const [settlementTerms, setSettlementTerms] = useState('');
   const [error, setError] = useState('');
   const [message, setMessage] = useState('');
   const [stepUp, setStepUp] = useState(false);
@@ -303,6 +308,9 @@ export function OrderPartnersPage() {
               className="button primary"
               onClick={() => {
                 setError('');
+                setExternalEnabled(false);
+                setDefaultRate('');
+                setSettlementTerms('');
                 setModal('create');
               }}
             >
@@ -368,6 +376,7 @@ export function OrderPartnersPage() {
                 <th>API ID</th>
                 <th>Name</th>
                 <th>Status</th>
+                <th>External orders</th>
                 <th>Created</th>
                 <th />
               </tr>
@@ -383,6 +392,18 @@ export function OrderPartnersPage() {
                     <td>{scalar(row.name)}</td>
                     <td>
                       <StatusBadge value={row.active ? 'ACTIVE' : 'INACTIVE'} />
+                    </td>
+                    <td>
+                      {row.externalOrdersEnabled ? (
+                        <>
+                          <StatusBadge value="ENABLED" />
+                          {row.defaultRateMinor ? (
+                            <small> {moneyMinor(Number(row.defaultRateMinor))}/order</small>
+                          ) : null}
+                        </>
+                      ) : (
+                        <span className="muted">Off</span>
+                      )}
                     </td>
                     <td>{formatMaybeDate(row.createdAt)}</td>
                     <td>
@@ -436,6 +457,21 @@ export function OrderPartnersPage() {
                     value: <StatusBadge value={detail.data.active ? 'ACTIVE' : 'INACTIVE'} />,
                   },
                   { label: 'Created', value: formatMaybeDate(detail.data.createdAt) },
+                  {
+                    label: 'External orders',
+                    value: detail.data.externalOrdersEnabled ? (
+                      <StatusBadge value="ENABLED" />
+                    ) : (
+                      'Off'
+                    ),
+                  },
+                  {
+                    label: 'Default rate',
+                    value: detail.data.defaultRateMinor
+                      ? `${moneyMinor(Number(detail.data.defaultRateMinor))} per order`
+                      : '—',
+                  },
+                  { label: 'Settlement terms', value: scalar(detail.data.settlementTerms) },
                 ]}
               />
               <div className="inline-actions">
@@ -470,6 +506,23 @@ export function OrderPartnersPage() {
                       }}
                     >
                       Authorize cost profile
+                    </button>
+                    <button
+                      className="button secondary"
+                      type="button"
+                      onClick={() => {
+                        setError('');
+                        setExternalEnabled(detail.data?.externalOrdersEnabled === true);
+                        setDefaultRate(minorToNairaInput(detail.data?.defaultRateMinor));
+                        setSettlementTerms(
+                          typeof detail.data?.settlementTerms === 'string'
+                            ? detail.data.settlementTerms
+                            : '',
+                        );
+                        setModal('external-settings');
+                      }}
+                    >
+                      External orders settings
                     </button>
                   </>
                 ) : null}
@@ -625,10 +678,16 @@ export function OrderPartnersPage() {
               await api.mutate(PLATFORM, 'partners-create', reason, {
                 apiId: partnerApiId.trim() || partnerName.trim().toUpperCase().replace(/\s+/g, '_'),
                 name: partnerName.trim() || 'New partner',
+                externalOrdersEnabled: externalEnabled,
+                defaultRateMinor: parseNairaToMinor(defaultRate),
+                settlementTerms: settlementTerms.trim() || null,
               });
               setModal(undefined);
               setPartnerApiId('');
               setPartnerName('');
+              setExternalEnabled(false);
+              setDefaultRate('');
+              setSettlementTerms('');
               setMessage('Partner create submitted.');
               await partners.reload({ soft: true });
             } catch (cause) {
@@ -652,6 +711,88 @@ export function OrderPartnersPage() {
               value={partnerName}
               onChange={(event) => setPartnerName(event.target.value)}
               placeholder="Acme Logistics"
+            />
+          </label>
+          <label>
+            <input
+              type="checkbox"
+              aria-label="External orders enabled"
+              checked={externalEnabled}
+              onChange={(event) => setExternalEnabled(event.target.checked)}
+            />{' '}
+            External orders enabled (admin can generate record-only orders for this partner)
+          </label>
+          <label>
+            Default rate per order (₦, optional)
+            <input
+              aria-label="Default rate per order"
+              inputMode="decimal"
+              value={defaultRate}
+              onChange={(event) => setDefaultRate(event.target.value)}
+              placeholder="100"
+            />
+          </label>
+          <label>
+            Settlement terms (optional)
+            <input
+              aria-label="Settlement terms"
+              value={settlementTerms}
+              onChange={(event) => setSettlementTerms(event.target.value)}
+              placeholder="e.g. Weekly, partner prefunds"
+            />
+          </label>
+        </ReasonModal>
+      ) : null}
+
+      {modal === 'external-settings' ? (
+        <ReasonModal
+          title="External orders settings"
+          description="Control whether admin can generate record-only external orders for this partner, the default rate prefilled at generation, and the settlement terms recorded for reference. Generation also requires the partner to be active."
+          confirmLabel="Save settings"
+          error={error}
+          onClose={() => setModal(undefined)}
+          onSubmit={async (reason) => {
+            try {
+              await api.mutate(PLATFORM, 'partners-update', reason, {
+                partnerId: selectedId,
+                externalOrdersEnabled: externalEnabled,
+                defaultRateMinor: parseNairaToMinor(defaultRate),
+                settlementTerms: settlementTerms.trim() || null,
+              });
+              setModal(undefined);
+              setMessage('External orders settings saved.');
+              await Promise.all([partners.reload({ soft: true }), detail.reload({ soft: true })]);
+            } catch (cause) {
+              setError(cause instanceof Error ? cause.message : 'Save failed');
+            }
+          }}
+        >
+          <label>
+            <input
+              type="checkbox"
+              aria-label="External orders enabled"
+              checked={externalEnabled}
+              onChange={(event) => setExternalEnabled(event.target.checked)}
+            />{' '}
+            External orders enabled (admin can generate record-only orders for this partner)
+          </label>
+          <label>
+            Default rate per order (₦, optional)
+            <input
+              aria-label="Default rate per order"
+              inputMode="decimal"
+              value={defaultRate}
+              onChange={(event) => setDefaultRate(event.target.value)}
+              placeholder="100"
+            />
+          </label>
+          <label>
+            Settlement terms (optional)
+            <input
+              aria-label="Settlement terms"
+              value={settlementTerms}
+              onChange={(event) => setSettlementTerms(event.target.value)}
+              placeholder="e.g. Weekly, partner prefunds"
             />
           </label>
         </ReasonModal>

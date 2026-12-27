@@ -41,6 +41,7 @@ import {
   PaymentTransactionDetailPage, PaymentTransactionsPage,
 } from '../pages/PaymentFinancePages.js';
 import { LoginPage } from '../pages/LoginPage.js';
+import { ExternalOrdersPage, ExternalSettlementsPage } from '../pages/ExternalPartnerPages.js';
 import { OperationsPage } from '../pages/OperationsPage.js';
 import { OverviewPage } from '../pages/OverviewPage.js';
 import { PlatformsPage } from '../pages/PlatformsPage.js';
@@ -467,6 +468,22 @@ export function App() {
             element={
               <PermissionRoute permission="vendor.exceptions.operate">
                 <VendorOperationsPage view="exceptions" />
+              </PermissionRoute>
+            }
+          />
+          <Route
+            path="p/vendor/external-orders"
+            element={
+              <PermissionRoute permission="vendor.external-orders.read">
+                <ExternalOrdersPage />
+              </PermissionRoute>
+            }
+          />
+          <Route
+            path="p/vendor/external-settlements"
+            element={
+              <PermissionRoute permission="vendor.external-settlements.read">
+                <ExternalSettlementsPage />
               </PermissionRoute>
             }
           />
