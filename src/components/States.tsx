@@ -1,4 +1,4 @@
-import type { ReactNode } from 'react';
+import { Component, type ErrorInfo, type ReactNode } from 'react';
 
 export function LoadingState({ label = 'Loading' }: { label?: string }) {
   return (
@@ -70,13 +70,69 @@ export function PermissionDeniedState() {
   );
 }
 
-export function StatusBadge({ value }: { value: string }) {
-  const normalized = value || 'unknown';
+export function StatusBadge({ value }: { value?: string | null }) {
+  const normalized = typeof value === 'string' && value ? value : 'unknown';
   return (
     <span className={`status status--${normalized.toLowerCase().replaceAll('_', '-')}`}>
       {normalized.replaceAll('_', ' ')}
     </span>
   );
+}
+
+type ErrorBoundaryProps = {
+  children: ReactNode;
+  /** Changing this (e.g. the route pathname) clears a caught error. */
+  resetKey?: string;
+  title?: string;
+};
+type ErrorBoundaryState = { error?: Error; resetKey?: string };
+
+/**
+ * Last line of defence: a render error in one page (e.g. an unexpected
+ * null/missing field in an API payload) must show a recoverable error
+ * state inside the shell, never unmount the whole app to a blank page.
+ * Navigating away (resetKey change) or pressing Try again recovers.
+ */
+export class ErrorBoundary extends Component<ErrorBoundaryProps, ErrorBoundaryState> {
+  state: ErrorBoundaryState = {};
+
+  static getDerivedStateFromError(error: Error): ErrorBoundaryState {
+    return { error };
+  }
+
+  static getDerivedStateFromProps(
+    props: ErrorBoundaryProps,
+    state: ErrorBoundaryState,
+  ): ErrorBoundaryState | null {
+    if (props.resetKey !== state.resetKey)
+      return { error: undefined, resetKey: props.resetKey };
+    return null;
+  }
+
+  componentDidCatch(error: Error, info: ErrorInfo) {
+    console.error('Page render error contained by ErrorBoundary', error, info.componentStack);
+  }
+
+  render() {
+    if (this.state.error)
+      return (
+        <div className="state-card state-card--error" role="alert">
+          <strong>{this.props.title ?? 'This page could not be displayed'}</strong>
+          <span>
+            Something in this view failed to render. The rest of the admin is unaffected — go back
+            or try again.
+          </span>
+          <button
+            className="button secondary"
+            type="button"
+            onClick={() => this.setState({ error: undefined })}
+          >
+            Try again
+          </button>
+        </div>
+      );
+    return this.props.children;
+  }
 }
 
 export function SkeletonGrid({ count = 4 }: { count?: number }) {
