@@ -14,13 +14,89 @@ import { EmptyState, ErrorState, LoadingState, StatusBadge } from '../components
 import { Metric, SectionCard } from '../components/ui.js';
 import { api } from '../core/api.js';
 import { criticalRequestMessage, executeCriticalOperation } from '../core/criticalOperation.js';
-import { formatMoney } from '../core/format.js';
 import { useAsync } from '../core/useAsync.js';
 
 const VENDOR_PLATFORM = 'vendor';
 const ORDER_PLATFORM = 'pepsa-order';
 
-export const moneyMinor = (minor: number) => formatMoney(minor / 100);
+/**
+ * External-order money is shown to the kobo (2dp) on these pages: rates and
+ * totals are minor-unit exact, and rounding to whole naira (the shared
+ * formatMoney default) made displayed totals disagree with server totals.
+ * Scoped to external orders/settlements — other pages keep formatMoney.
+ */
+export const moneyMinor = (minor: number) =>
+  new Intl.NumberFormat('en-NG', {
+    style: 'currency',
+    currency: 'NGN',
+    minimumFractionDigits: 2,
+    maximumFractionDigits: 2,
+  }).format(minor / 100);
+
+/** A settlement may be retried while PENDING (unknown outcome) or FAILED. */
+export const canRetrySettlement = (status: unknown) => status === 'PENDING' || status === 'FAILED';
+
+export interface AllPagesResult {
+  items: JsonRecord[];
+  /** Server-reported total rows for the filter (not just this page). */
+  total: number;
+  /** Server aggregate over the full filtered set, when provided. */
+  totalAmountMinor?: number;
+}
+
+/**
+ * Fetch every page of a list operation. The server caps pageSize at 100;
+ * grouping/previewing only the first page silently truncated batches with
+ * more than 100 orders and understated the preview total. Rows are deduped
+ * by id in case the set shifts between pages.
+ */
+export async function fetchAllPages(
+  fetchPage: (page: number, pageSize: number) => Promise<unknown>,
+  pageSize = 100,
+): Promise<AllPagesResult> {
+  const MAX_PAGES = 1000;
+  const items: JsonRecord[] = [];
+  const seen = new Set<string>();
+  let total = 0;
+  let totalAmountMinor: number | undefined;
+  for (let page = 1; page <= MAX_PAGES; page += 1) {
+    const data = await fetchPage(page, pageSize);
+    const rows = asRecords(data);
+    const record =
+      data && typeof data === 'object' && !Array.isArray(data) ? (data as JsonRecord) : undefined;
+    if (typeof record?.total === 'number') total = record.total;
+    if (page === 1 && typeof record?.totalAmountMinor === 'number')
+      totalAmountMinor = record.totalAmountMinor;
+    for (const row of rows) {
+      const id = typeof row.id === 'string' ? row.id : undefined;
+      if (id) {
+        if (seen.has(id)) continue;
+        seen.add(id);
+      }
+      items.push(row);
+    }
+    if (!rows.length) break;
+    if (total > 0 ? items.length >= total : rows.length < pageSize) break;
+    if (page === MAX_PAGES)
+      throw new Error(
+        `List exceeds ${MAX_PAGES * pageSize} rows; narrow the vendor/partner filter`,
+      );
+  }
+  return { items, total: total || items.length, totalAmountMinor };
+}
+
+/** fetchAllPages bound to an admin operation with base query params. */
+function fetchOperationAllPages(
+  operation: string,
+  baseParams: URLSearchParams,
+): Promise<AllPagesResult> {
+  return fetchAllPages((page, pageSize) => {
+    const params = new URLSearchParams(baseParams);
+    params.set('page', String(page));
+    params.set('pageSize', String(pageSize));
+    return api.operation<unknown>(VENDOR_PLATFORM, operation, `?${params}`);
+  });
+}
 
 /** Parse a naira amount typed by an admin ("1,250.50") into minor units. */
 export function parseNairaToMinor(input: string): number | null {
@@ -102,18 +178,34 @@ export const batchTotalMinor = (row: JsonRecord) =>
   num(row.totalMinor ?? row.totalAmountMinor) || batchCount(row) * batchAmountPerOrderMinor(row);
 export const batchSettledCount = (row: JsonRecord) =>
   num(row.settledCount ?? row.settledOrders ?? row.settledQuantity);
+/** Orders claimed by a PENDING/FAILED settlement: not settled, not available. */
+export const batchClaimedUnsettledCount = (row: JsonRecord) =>
+  row.claimedUnsettledCount !== undefined
+    ? num(row.claimedUnsettledCount)
+    : row.claimedCount !== undefined
+      ? Math.max(0, num(row.claimedCount) - batchSettledCount(row))
+      : 0;
+/** Orders not yet claimed by any settlement — the only settleable bucket. */
+export const batchAvailableCount = (row: JsonRecord) =>
+  row.availableCount !== undefined
+    ? num(row.availableCount)
+    : Math.max(0, batchCount(row) - batchSettledCount(row) - batchClaimedUnsettledCount(row));
 
 /** Human settled state for a generation batch, from status and/or counts. */
 export function batchSettledLabel(row: JsonRecord): string {
   const status = String(row.status ?? '').toUpperCase();
   const count = batchCount(row);
   const settled = batchSettledCount(row);
+  const claimed = batchClaimedUnsettledCount(row);
+  const claimedSuffix = claimed
+    ? ` · ${claimed} claimed pending/failed · ${batchAvailableCount(row)} available`
+    : '';
   if (status === 'VOID' || status === 'VOIDED') return 'Void';
   if (status === 'SETTLED' || (count > 0 && settled >= count))
     return count ? `Settled (${settled || count}/${count})` : 'Settled';
   if (status === 'PARTIALLY_SETTLED' || settled > 0)
-    return count ? `Partially settled (${settled}/${count})` : 'Partially settled';
-  return count ? `Unsettled (0/${count})` : 'Unsettled';
+    return count ? `Partially settled (${settled}/${count})${claimedSuffix}` : 'Partially settled';
+  return count ? `Unsettled (0/${count})${claimedSuffix}` : 'Unsettled';
 }
 
 export interface UnsettledBatchGroup {
@@ -122,39 +214,70 @@ export interface UnsettledBatchGroup {
   vendorName?: string;
   partnerId: string;
   partnerName?: string;
+  /** Available (unclaimed) orders — the only ones a new settlement can take. */
   count: number;
   amountPerOrderMinor: number;
+  /** Available total. */
   totalMinor: number;
+  /** Claimed by a PENDING settlement (outcome unknown / in flight). */
+  claimedPendingCount: number;
+  claimedPendingTotalMinor: number;
+  /** Claimed by a FAILED settlement — retry that settlement, don't re-claim. */
+  claimedFailedCount: number;
+  claimedFailedTotalMinor: number;
   occurredAt?: string;
 }
 
-/** Group unsettled external orders by generation batch for settlement selection. */
+/**
+ * Group not-yet-settled external orders by generation batch, keeping
+ * available orders distinct from claimed pending/failed ones. Claimed
+ * orders must never inflate the settleable count or preview total.
+ */
 export function groupUnsettledOrders(orders: JsonRecord[]): UnsettledBatchGroup[] {
   const groups = new Map<string, UnsettledBatchGroup>();
   for (const order of orders) {
     if (order.settled === true || order.settlementStatus === 'SETTLED') continue;
     const batchId = batchIdOf(order);
     const amount = num(order.amountMinor ?? order.amountPerOrderMinor);
-    const existing = groups.get(batchId);
-    if (existing) {
-      existing.count += 1;
-      existing.totalMinor += amount;
-    } else {
-      groups.set(batchId, {
+    let group = groups.get(batchId);
+    if (!group) {
+      group = {
         batchId,
         vendorId: vendorIdOf(order),
         vendorName:
           pickString(order, 'vendorName') ?? nestedName(order, 'vendor', 'businessName', 'name'),
         partnerId: partnerIdOf(order),
         partnerName: pickString(order, 'partnerName') ?? nestedName(order, 'partner', 'name'),
-        count: 1,
+        count: 0,
         amountPerOrderMinor: amount,
-        totalMinor: amount,
+        totalMinor: 0,
+        claimedPendingCount: 0,
+        claimedPendingTotalMinor: 0,
+        claimedFailedCount: 0,
+        claimedFailedTotalMinor: 0,
         occurredAt: pickString(order, 'occurredAt', 'batchOccurredAt', 'createdAt'),
-      });
+      };
+      groups.set(batchId, group);
+    }
+    const claim = String(order.settlementClaimStatus ?? '').toUpperCase();
+    if (claim === 'FAILED') {
+      group.claimedFailedCount += 1;
+      group.claimedFailedTotalMinor += amount;
+    } else if (claim === 'PENDING' || order.settlementStatus === 'PENDING_SETTLEMENT') {
+      group.claimedPendingCount += 1;
+      group.claimedPendingTotalMinor += amount;
+    } else {
+      group.count += 1;
+      group.totalMinor += amount;
     }
   }
-  return [...groups.values()].sort((a, b) => b.totalMinor - a.totalMinor);
+  return [...groups.values()].sort(
+    (a, b) =>
+      b.totalMinor +
+      b.claimedPendingTotalMinor +
+      b.claimedFailedTotalMinor -
+      (a.totalMinor + a.claimedPendingTotalMinor + a.claimedFailedTotalMinor),
+  );
 }
 
 function usePartners() {
@@ -174,15 +297,15 @@ export function ExternalOrdersPage() {
   const vendors = useVendors();
   const [partnerId, setPartnerId] = useState('');
   const [vendorId, setVendorId] = useState('');
-  const batchesQuery = useMemo(() => {
-    const params = new URLSearchParams({ pageSize: '100' });
+  const batchesParams = useMemo(() => {
+    const params = new URLSearchParams();
     if (vendorId) params.set('vendorId', vendorId);
     if (partnerId) params.set('partnerId', partnerId);
-    return `?${params}`;
+    return params;
   }, [vendorId, partnerId]);
   const batches = useAsync(
-    () => api.operation<unknown>(VENDOR_PLATFORM, 'external-batches-list', batchesQuery),
-    [batchesQuery],
+    () => fetchOperationAllPages('external-batches-list', batchesParams),
+    [batchesParams],
   );
   const [dispatcherId, setDispatcherId] = useState('');
   const [count, setCount] = useState('100');
@@ -437,6 +560,8 @@ export function ExternalOrdersPage() {
                 <th>Vendor</th>
                 <th>Dispatcher</th>
                 <th>Orders</th>
+                <th>Available</th>
+                <th>Claimed pending/failed</th>
                 <th>Amount / order</th>
                 <th>Total</th>
                 <th>Settled state</th>
@@ -470,6 +595,8 @@ export function ExternalOrdersPage() {
                     )}
                   </td>
                   <td>{batchCount(row).toLocaleString()}</td>
+                  <td>{batchAvailableCount(row).toLocaleString()}</td>
+                  <td>{batchClaimedUnsettledCount(row).toLocaleString()}</td>
                   <td>{moneyMinor(batchAmountPerOrderMinor(row))}</td>
                   <td>{moneyMinor(batchTotalMinor(row))}</td>
                   <td>{batchSettledLabel(row)}</td>
@@ -534,31 +661,53 @@ export function ExternalSettlementsPage() {
   const [fundingReference, setFundingReference] = useState('');
   const [confirming, setConfirming] = useState(false);
   const [retryId, setRetryId] = useState('');
+  const [retryStatus, setRetryStatus] = useState('');
   const [stepUp, setStepUp] = useState(false);
   const [error, setError] = useState('');
   const [message, setMessage] = useState('');
 
-  const unsettledQuery = useMemo(() => {
-    const params = new URLSearchParams({ settled: 'false', pageSize: '100' });
+  // settlementState=unsettled = available + claimed pending/failed, fetched
+  // across ALL pages (server caps pageSize at 100) so grouping and the
+  // preview total cover every order, not just the first hundred.
+  const unsettledParams = useMemo(() => {
+    const params = new URLSearchParams({ settlementState: 'unsettled' });
     if (vendorId) params.set('vendorId', vendorId);
     if (partnerId) params.set('partnerId', partnerId);
-    return `?${params}`;
+    return params;
   }, [vendorId, partnerId]);
   const unsettled = useAsync(
-    () => api.operation<unknown>(VENDOR_PLATFORM, 'external-orders-list', unsettledQuery),
-    [unsettledQuery],
+    () => fetchOperationAllPages('external-orders-list', unsettledParams),
+    [unsettledParams],
   );
+  const settlementsParams = useMemo(() => {
+    const params = new URLSearchParams();
+    if (vendorId) params.set('vendorId', vendorId);
+    if (partnerId) params.set('partnerId', partnerId);
+    return params;
+  }, [vendorId, partnerId]);
   const settlements = useAsync(
-    () =>
-      api.operation<unknown>(
-        VENDOR_PLATFORM,
-        'external-settlement-list',
-        unsettledQuery.replace('settled=false&', ''),
-      ),
-    [unsettledQuery],
+    () => fetchOperationAllPages('external-settlement-list', settlementsParams),
+    [settlementsParams],
   );
 
   const groups = groupUnsettledOrders(asRecords(unsettled.data));
+  const availableCount = groups.reduce((sum, group) => sum + group.count, 0);
+  const availableTotalMinor = groups.reduce((sum, group) => sum + group.totalMinor, 0);
+  const claimedPendingCount = groups.reduce((sum, group) => sum + group.claimedPendingCount, 0);
+  const claimedPendingTotalMinor = groups.reduce(
+    (sum, group) => sum + group.claimedPendingTotalMinor,
+    0,
+  );
+  const claimedFailedCount = groups.reduce((sum, group) => sum + group.claimedFailedCount, 0);
+  const claimedFailedTotalMinor = groups.reduce(
+    (sum, group) => sum + group.claimedFailedTotalMinor,
+    0,
+  );
+  const groupedTotalMinor =
+    availableTotalMinor + claimedPendingTotalMinor + claimedFailedTotalMinor;
+  const serverUnsettledTotalMinor = unsettled.data?.totalAmountMinor;
+  const totalsMismatch =
+    serverUnsettledTotalMinor !== undefined && serverUnsettledTotalMinor !== groupedTotalMinor;
   const selected = groups.find((group) => group.batchId === selectedBatchId);
   const parsedQuantity = quantity.trim() ? Number(quantity) : selected?.count;
   const quantityValid =
@@ -637,65 +786,93 @@ export function ExternalSettlementsPage() {
         </label>
       </div>
 
-      <h2 className="section-title">Unsettled orders by batch</h2>
+      <h2 className="section-title">Orders not yet settled, by batch</h2>
       {unsettled.loading ? (
         <LoadingState />
       ) : unsettled.error ? (
         <ErrorState error={unsettled.error} retry={unsettled.reload} />
       ) : !groups.length ? (
         <EmptyState
-          title="Nothing unsettled"
-          description="No unsettled external orders match the selected vendor and partner."
+          title="Nothing awaiting settlement"
+          description="No available or claimed external orders match the selected vendor and partner."
         />
       ) : (
-        <div className="table-panel">
-          <table aria-label="Unsettled external order batches">
-            <thead>
-              <tr>
-                <th />
-                <th>Batch</th>
-                <th>Partner</th>
-                <th>Vendor</th>
-                <th>Order date</th>
-                <th>Unsettled orders</th>
-                <th>Amount / order</th>
-                <th>Unsettled total</th>
-              </tr>
-            </thead>
-            <tbody>
-              {groups.map((group) => (
-                <tr key={group.batchId}>
-                  <td>
-                    <input
-                      type="radio"
-                      name="settlement-batch"
-                      aria-label={`Select batch ${group.batchId.slice(0, 8)}`}
-                      checked={selectedBatchId === group.batchId}
-                      onChange={() => {
-                        setSelectedBatchId(group.batchId);
-                        setQuantity(String(group.count));
-                      }}
-                    />
-                  </td>
-                  <td>
-                    <code>{group.batchId.slice(0, 8)}</code>
-                  </td>
-                  <td>{group.partnerName ?? group.partnerId}</td>
-                  <td>{group.vendorName ?? group.vendorId}</td>
-                  <td>{formatLagosDateTime(group.occurredAt)}</td>
-                  <td>{group.count.toLocaleString()}</td>
-                  <td>{moneyMinor(group.amountPerOrderMinor)}</td>
-                  <td>{moneyMinor(group.totalMinor)}</td>
+        <>
+          <p className="muted">
+            Available to settle: {availableCount.toLocaleString()} orders ·{' '}
+            {moneyMinor(availableTotalMinor)}. Claimed by a pending settlement:{' '}
+            {claimedPendingCount.toLocaleString()} · {moneyMinor(claimedPendingTotalMinor)}. Claimed
+            by a failed settlement (retry it in the history below):{' '}
+            {claimedFailedCount.toLocaleString()} · {moneyMinor(claimedFailedTotalMinor)}.
+          </p>
+          {totalsMismatch ? (
+            <p className="banner danger">
+              Grouped total {moneyMinor(groupedTotalMinor)} does not match the server unsettled
+              total {moneyMinor(serverUnsettledTotalMinor ?? 0)} — reload before settling.
+            </p>
+          ) : null}
+          <div className="table-panel">
+            <table aria-label="External order batches not yet settled">
+              <thead>
+                <tr>
+                  <th />
+                  <th>Batch</th>
+                  <th>Partner</th>
+                  <th>Vendor</th>
+                  <th>Order date</th>
+                  <th>Available orders</th>
+                  <th>Amount / order</th>
+                  <th>Available total</th>
+                  <th>Claimed pending</th>
+                  <th>Claimed failed</th>
                 </tr>
-              ))}
-            </tbody>
-          </table>
-        </div>
+              </thead>
+              <tbody>
+                {groups.map((group) => (
+                  <tr key={group.batchId}>
+                    <td>
+                      <input
+                        type="radio"
+                        name="settlement-batch"
+                        aria-label={`Select batch ${group.batchId.slice(0, 8)}`}
+                        disabled={group.count === 0}
+                        checked={selectedBatchId === group.batchId}
+                        onChange={() => {
+                          setSelectedBatchId(group.batchId);
+                          setQuantity(String(group.count));
+                        }}
+                      />
+                    </td>
+                    <td>
+                      <code>{group.batchId.slice(0, 8)}</code>
+                    </td>
+                    <td>{group.partnerName ?? group.partnerId}</td>
+                    <td>{group.vendorName ?? group.vendorId}</td>
+                    <td>{formatLagosDateTime(group.occurredAt)}</td>
+                    <td>{group.count.toLocaleString()}</td>
+                    <td>{moneyMinor(group.amountPerOrderMinor)}</td>
+                    <td>{moneyMinor(group.totalMinor)}</td>
+                    <td>
+                      {group.claimedPendingCount
+                        ? `${group.claimedPendingCount.toLocaleString()} · ${moneyMinor(group.claimedPendingTotalMinor)}`
+                        : '—'}
+                    </td>
+                    <td>
+                      {group.claimedFailedCount
+                        ? `${group.claimedFailedCount.toLocaleString()} · ${moneyMinor(group.claimedFailedTotalMinor)}`
+                        : '—'}
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        </>
       )}
 
       <SectionCard
         title="Create settlement"
-        description="Select a batch above, choose how many of its unsettled orders to settle, and record where the funding came from."
+        description="Select a batch above, choose how many of its available (unclaimed) orders to settle, and record where the funding came from."
       >
         {!canCreate ? (
           <p className="muted">
@@ -728,8 +905,9 @@ export function ExternalSettlementsPage() {
             </div>
             {selected && !quantityValid ? (
               <p className="form-error">
-                Quantity must be between 1 and {selected.count.toLocaleString()} unsettled orders in
-                this batch.
+                Quantity must be between 1 and {selected.count.toLocaleString()} available orders in
+                this batch (claimed pending/failed orders are settled by retrying their settlement,
+                not by a new one).
               </p>
             ) : null}
             <div className="metric-grid">
@@ -822,13 +1000,14 @@ export function ExternalSettlementsPage() {
                     <td>{formatLagosDateTime(row.batchOccurredAt ?? row.occurredAt)}</td>
                     <td>{formatMaybeDate(row.createdAt)}</td>
                     <td>
-                      {canCreate && status === 'PENDING' ? (
+                      {canCreate && canRetrySettlement(status) ? (
                         <button
                           className="text-link"
                           type="button"
                           onClick={() => {
                             setError('');
                             setRetryId(settlementIdOf(row));
+                            setRetryStatus(status);
                           }}
                         >
                           Retry
@@ -887,8 +1066,12 @@ export function ExternalSettlementsPage() {
 
       {retryId ? (
         <ReasonModal
-          title="Retry pending settlement — dual control"
-          description={`Re-attempt settlement ${retryId.slice(0, 8)} with its original idempotency key. A pending settlement means the credit outcome was unknown — retry reconciles it, it never creates a second credit. Retry is a critical operation: two independent approvals are required, then submit again with the identical payload — including the exact same business reason text — to execute.`}
+          title={`Retry ${retryStatus === 'FAILED' ? 'failed' : 'pending'} settlement — dual control`}
+          description={`Re-attempt settlement ${retryId.slice(0, 8)} with its original idempotency key. ${
+            retryStatus === 'FAILED'
+              ? 'The credit was definitively rejected; its orders stay claimed by this settlement until a retry completes it — they cannot be settled by a new settlement.'
+              : 'A pending settlement means the credit outcome was unknown — retry reconciles it, it never creates a second credit.'
+          } Retry is a critical operation: two independent approvals are required, then submit again with the identical payload — including the exact same business reason text — to execute.`}
           confirmLabel="Submit for dual approval / execute"
           error={error}
           onClose={() => setRetryId('')}
