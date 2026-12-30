@@ -40,6 +40,35 @@ export const num = (value: unknown): number => {
   return Number.isFinite(parsed) ? parsed : 0;
 };
 
+/** Africa/Lagos is UTC+01:00 year-round (no DST). */
+const LAGOS_OFFSET_MS = 60 * 60_000;
+
+/** Format an instant as a Lagos wall-time value for <input type="datetime-local">. */
+export function toLagosDateTimeLocal(date: Date): string {
+  return new Date(date.getTime() + LAGOS_OFFSET_MS).toISOString().slice(0, 16);
+}
+
+/** Parse a Lagos wall-time datetime-local value back to a UTC instant. */
+export function lagosDateTimeLocalToIso(value: string): string | null {
+  const match = /^(\d{4})-(\d{2})-(\d{2})T(\d{2}):(\d{2})(?::(\d{2}))?$/.exec(value.trim());
+  if (!match) return null;
+  const [, y, mo, d, h, mi, sec] = match;
+  const utc = Date.UTC(+y, +mo - 1, +d, +h, +mi, +(sec ?? 0)) - LAGOS_OFFSET_MS;
+  return Number.isNaN(utc) ? null : new Date(utc).toISOString();
+}
+
+/** Display an instant in Africa/Lagos, e.g. "30 Dec 2026, 15:10 WAT". */
+export function formatLagosDateTime(value: unknown): string {
+  if (typeof value !== 'string' || !value) return '—';
+  const date = new Date(value);
+  if (Number.isNaN(date.getTime())) return '—';
+  return `${new Intl.DateTimeFormat('en-NG', {
+    timeZone: 'Africa/Lagos',
+    dateStyle: 'medium',
+    timeStyle: 'short',
+  }).format(date)} WAT`;
+}
+
 export const partnerIdOf = (row: JsonRecord) => pickString(row, 'partnerId', 'id') ?? '';
 export const vendorIdOf = (row: JsonRecord) => pickString(row, 'vendorId', 'tenantId', 'id') ?? '';
 export const dispatcherIdOf = (row: JsonRecord) => pickString(row, 'dispatcherId', 'id') ?? '';
@@ -96,6 +125,7 @@ export interface UnsettledBatchGroup {
   count: number;
   amountPerOrderMinor: number;
   totalMinor: number;
+  occurredAt?: string;
 }
 
 /** Group unsettled external orders by generation batch for settlement selection. */
@@ -120,6 +150,7 @@ export function groupUnsettledOrders(orders: JsonRecord[]): UnsettledBatchGroup[
         count: 1,
         amountPerOrderMinor: amount,
         totalMinor: amount,
+        occurredAt: pickString(order, 'occurredAt', 'batchOccurredAt', 'createdAt'),
       });
     }
   }
@@ -158,6 +189,7 @@ export function ExternalOrdersPage() {
   const [amount, setAmount] = useState('');
   const [referencePrefix, setReferencePrefix] = useState('');
   const [note, setNote] = useState('');
+  const [occurredAtLocal, setOccurredAtLocal] = useState(() => toLagosDateTimeLocal(new Date()));
   const [confirming, setConfirming] = useState(false);
   const [error, setError] = useState('');
   const [message, setMessage] = useState('');
@@ -182,8 +214,13 @@ export function ExternalOrdersPage() {
   const amountMinor = parseNairaToMinor(amount);
   const totalMinor =
     amountMinor && Number.isInteger(parsedCount) && parsedCount > 0 ? amountMinor * parsedCount : 0;
+  const occurredAtIso = lagosDateTimeLocalToIso(occurredAtLocal);
+  const occurredAtFuture =
+    occurredAtIso !== null && Date.parse(occurredAtIso) > Date.now() + 5 * 60_000;
   const formValid =
     Boolean(partnerId && vendorId && dispatcherId && note.trim()) &&
+    occurredAtIso !== null &&
+    !occurredAtFuture &&
     Number.isInteger(parsedCount) &&
     parsedCount >= 1 &&
     parsedCount <= 10_000 &&
@@ -324,7 +361,22 @@ export function ExternalOrdersPage() {
                   placeholder="e.g. June waybills handed to vendor"
                 />
               </label>
+              <label>
+                Order date &amp; time (Africa/Lagos)
+                <input
+                  aria-label="Order date and time"
+                  type="datetime-local"
+                  value={occurredAtLocal}
+                  max={toLagosDateTimeLocal(new Date())}
+                  onChange={(event) => setOccurredAtLocal(event.target.value)}
+                />
+              </label>
             </div>
+            {occurredAtFuture ? (
+              <p className="form-error">
+                Order date &amp; time cannot be in the future — use today or a previous date/time.
+              </p>
+            ) : null}
             {dispatchers.error ? (
               <ErrorState error={dispatchers.error} retry={dispatchers.reload} />
             ) : null}
@@ -389,7 +441,8 @@ export function ExternalOrdersPage() {
                 <th>Total</th>
                 <th>Settled state</th>
                 <th>Status</th>
-                <th>Created</th>
+                <th>Order date</th>
+                <th>Generated</th>
               </tr>
             </thead>
             <tbody>
@@ -423,6 +476,7 @@ export function ExternalOrdersPage() {
                   <td>
                     <StatusBadge value={String(row.status ?? 'GENERATED')} />
                   </td>
+                  <td>{formatLagosDateTime(row.occurredAt ?? row.createdAt)}</td>
                   <td>{formatMaybeDate(row.createdAt)}</td>
                 </tr>
               ))}
@@ -434,7 +488,7 @@ export function ExternalOrdersPage() {
       {confirming ? (
         <ReasonModal
           title="Generate external partner orders"
-          description={`Create ${parsedCount.toLocaleString()} record-only orders totalling ${moneyMinor(totalMinor)} for the selected partner, vendor and dispatcher. This cannot be dispatched or edited afterwards.`}
+          description={`Create ${parsedCount.toLocaleString()} record-only orders totalling ${moneyMinor(totalMinor)} for the selected partner, vendor and dispatcher, dated ${formatLagosDateTime(occurredAtIso)}. This cannot be dispatched or edited afterwards.`}
           confirmLabel="Generate orders"
           error={error}
           onClose={() => setConfirming(false)}
@@ -450,6 +504,7 @@ export function ExternalOrdersPage() {
                   ? { externalReferencePrefix: referencePrefix.trim() }
                   : {}),
                 note: note.trim(),
+                occurredAt: occurredAtIso,
                 reason,
               });
               setConfirming(false);
@@ -601,6 +656,7 @@ export function ExternalSettlementsPage() {
                 <th>Batch</th>
                 <th>Partner</th>
                 <th>Vendor</th>
+                <th>Order date</th>
                 <th>Unsettled orders</th>
                 <th>Amount / order</th>
                 <th>Unsettled total</th>
@@ -626,6 +682,7 @@ export function ExternalSettlementsPage() {
                   </td>
                   <td>{group.partnerName ?? group.partnerId}</td>
                   <td>{group.vendorName ?? group.vendorId}</td>
+                  <td>{formatLagosDateTime(group.occurredAt)}</td>
                   <td>{group.count.toLocaleString()}</td>
                   <td>{moneyMinor(group.amountPerOrderMinor)}</td>
                   <td>{moneyMinor(group.totalMinor)}</td>
@@ -726,6 +783,7 @@ export function ExternalSettlementsPage() {
                 <th>Total</th>
                 <th>Funding reference</th>
                 <th>Status</th>
+                <th>Order date</th>
                 <th>Created</th>
                 <th />
               </tr>
@@ -761,6 +819,7 @@ export function ExternalSettlementsPage() {
                     <td>
                       <StatusBadge value={status || '—'} />
                     </td>
+                    <td>{formatLagosDateTime(row.batchOccurredAt ?? row.occurredAt)}</td>
                     <td>{formatMaybeDate(row.createdAt)}</td>
                     <td>
                       {canCreate && status === 'PENDING' ? (

@@ -1,7 +1,10 @@
 import { describe, expect, it } from 'vitest';
 import {
   batchSettledLabel,
+  formatLagosDateTime,
   groupUnsettledOrders,
+  lagosDateTimeLocalToIso,
+  toLagosDateTimeLocal,
   isExternalPartnerEligible,
   minorToNairaInput,
   parseNairaToMinor,
@@ -39,6 +42,19 @@ describe('external partner helpers', () => {
     expect(batchSettledLabel({ status: 'VOID', count: 5 })).toBe('Void');
   });
 
+  it('converts Lagos wall time to UTC and back, and formats for display', () => {
+    // 09:15 in Lagos (UTC+1) is 08:15 UTC.
+    expect(lagosDateTimeLocalToIso('2026-12-28T09:15')).toBe('2026-12-28T08:15:00.000Z');
+    expect(toLagosDateTimeLocal(new Date('2026-12-28T08:15:00.000Z'))).toBe('2026-12-28T09:15');
+    expect(lagosDateTimeLocalToIso('28/12/2026')).toBeNull();
+    expect(lagosDateTimeLocalToIso('')).toBeNull();
+    const shown = formatLagosDateTime('2026-12-28T08:15:00.000Z');
+    expect(shown).toContain('28 Dec 2026');
+    expect(shown).toContain('WAT');
+    expect(formatLagosDateTime(undefined)).toBe('—');
+    expect(formatLagosDateTime('junk')).toBe('—');
+  });
+
   it('groups unsettled orders by batch with totals, skipping settled rows', () => {
     const groups = groupUnsettledOrders([
       {
@@ -49,6 +65,7 @@ describe('external partner helpers', () => {
         partnerName: 'GIG',
         amountMinor: 10_000,
         settled: false,
+        occurredAt: '2026-12-28T08:15:00.000Z',
       },
       {
         id: '2',
@@ -75,6 +92,7 @@ describe('external partner helpers', () => {
       count: 2,
       totalMinor: 20_000,
       partnerName: 'GIG',
+      occurredAt: '2026-12-28T08:15:00.000Z',
     });
     expect(groups[1]).toMatchObject({ batchId: 'b2', count: 1, totalMinor: 5_000 });
   });
