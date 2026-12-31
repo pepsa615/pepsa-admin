@@ -25,7 +25,22 @@ export async function executeCriticalOperation(input: {
   reason: string;
   payload: Record<string, unknown>;
   requesterId?: string;
+  /**
+   * Opt-in super-admin path (external settlement create/retry only, when
+   * the session holds admin.super): mutate directly; the server derives
+   * the bypass from server-side permissions, never from this flag.
+   */
+  superAdminBypass?: boolean;
 }): Promise<CriticalOperationResult> {
+  if (input.superAdminBypass) {
+    const result = await api.mutate(
+      input.platformKey,
+      input.operation,
+      input.reason,
+      input.payload,
+    );
+    return { status: 'executed', result };
+  }
   const platforms = await api.platforms();
   const platform = platforms.find(({ key }) => key === input.platformKey);
   if (!platform) throw new Error(`Platform ${input.platformKey} not found`);

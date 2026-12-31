@@ -13,6 +13,8 @@ import {
   isExternalPartnerEligible,
   minorToNairaInput,
   parseNairaToMinor,
+  parseDistanceKmToMetres,
+  formatDistanceMetres,
 } from './ExternalPartnerPages.js';
 
 describe('external partner helpers', () => {
@@ -199,5 +201,19 @@ describe('external partner helpers', () => {
       2,
     );
     expect(result.items.map((row) => row.id)).toEqual(['a', 'b', 'c']);
+  });
+});
+
+describe('distance per order', () => {
+  it('parses optional km to metres with 2000km cap; unknown displays —', () => {
+    expect(parseDistanceKmToMetres('')).toBeUndefined();
+    expect(parseDistanceKmToMetres('12.5')).toBe(12_500);
+    expect(parseDistanceKmToMetres('0')).toBe(0);
+    expect(parseDistanceKmToMetres('2000')).toBe(2_000_000);
+    expect(parseDistanceKmToMetres('2000.1')).toBeNull();
+    expect(parseDistanceKmToMetres('-1')).toBeNull();
+    expect(formatDistanceMetres(12_500)).toBe('12.5 km');
+    expect(formatDistanceMetres(null)).toBe('—');
+    expect(formatDistanceMetres(undefined)).toBe('—');
   });
 });

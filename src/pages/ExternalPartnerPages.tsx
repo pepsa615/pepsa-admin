@@ -106,6 +106,20 @@ export function parseNairaToMinor(input: string): number | null {
   return Number.isSafeInteger(minor) && minor > 0 ? minor : null;
 }
 
+/** Optional distance per order typed in km ("12.5") -> metres, cap 2000km. */
+export function parseDistanceKmToMetres(input: string): number | null | undefined {
+  const cleaned = input.trim();
+  if (!cleaned) return undefined;
+  if (!/^\d+(\.\d{1,3})?$/.test(cleaned)) return null;
+  const metres = Math.round(Number(cleaned) * 1000);
+  return metres >= 0 && metres <= 2_000_000 ? metres : null;
+}
+export const formatDistanceMetres = (value: unknown): string => {
+  if (value === null || value === undefined || value === '') return '—';
+  const metres = Number(value);
+  return Number.isFinite(metres) ? `${(metres / 1000).toLocaleString()} km` : '—';
+};
+
 export const minorToNairaInput = (minor: unknown): string => {
   const value = Number(minor);
   return Number.isFinite(value) && value > 0 ? String(value / 100) : '';
@@ -312,6 +326,7 @@ export function ExternalOrdersPage() {
   const [amount, setAmount] = useState('');
   const [referencePrefix, setReferencePrefix] = useState('');
   const [note, setNote] = useState('');
+  const [distanceKm, setDistanceKm] = useState('');
   const [occurredAtLocal, setOccurredAtLocal] = useState(() => toLagosDateTimeLocal(new Date()));
   const [confirming, setConfirming] = useState(false);
   const [error, setError] = useState('');
@@ -340,7 +355,9 @@ export function ExternalOrdersPage() {
   const occurredAtIso = lagosDateTimeLocalToIso(occurredAtLocal);
   const occurredAtFuture =
     occurredAtIso !== null && Date.parse(occurredAtIso) > Date.now() + 5 * 60_000;
+  const distanceMetresPerOrder = parseDistanceKmToMetres(distanceKm);
   const formValid =
+    distanceMetresPerOrder !== null &&
     Boolean(partnerId && vendorId && dispatcherId && note.trim()) &&
     occurredAtIso !== null &&
     !occurredAtFuture &&
@@ -467,6 +484,16 @@ export function ExternalOrdersPage() {
                 />
               </label>
               <label>
+                Distance per order (km, optional)
+                <input
+                  aria-label="Distance per order (km)"
+                  inputMode="decimal"
+                  value={distanceKm}
+                  onChange={(event) => setDistanceKm(event.target.value)}
+                  placeholder="e.g. 12.5"
+                />
+              </label>
+              <label>
                 External reference prefix (optional)
                 <input
                   aria-label="External reference prefix"
@@ -495,6 +522,9 @@ export function ExternalOrdersPage() {
                 />
               </label>
             </div>
+            {distanceMetresPerOrder === null ? (
+              <p className="form-error">Distance per order must be between 0 and 2,000 km.</p>
+            ) : null}
             {occurredAtFuture ? (
               <p className="form-error">
                 Order date &amp; time cannot be in the future — use today or a previous date/time.
@@ -563,6 +593,7 @@ export function ExternalOrdersPage() {
                 <th>Available</th>
                 <th>Claimed pending/failed</th>
                 <th>Amount / order</th>
+                <th>Distance / order</th>
                 <th>Total</th>
                 <th>Settled state</th>
                 <th>Status</th>
@@ -598,6 +629,7 @@ export function ExternalOrdersPage() {
                   <td>{batchAvailableCount(row).toLocaleString()}</td>
                   <td>{batchClaimedUnsettledCount(row).toLocaleString()}</td>
                   <td>{moneyMinor(batchAmountPerOrderMinor(row))}</td>
+                  <td>{formatDistanceMetres(row.distanceMetresPerOrder)}</td>
                   <td>{moneyMinor(batchTotalMinor(row))}</td>
                   <td>{batchSettledLabel(row)}</td>
                   <td>
@@ -627,6 +659,9 @@ export function ExternalOrdersPage() {
                 dispatcherId,
                 count: parsedCount,
                 amountPerOrderMinor: amountMinor,
+                ...(distanceMetresPerOrder !== undefined && distanceMetresPerOrder !== null
+                  ? { distanceMetresPerOrder }
+                  : {}),
                 ...(referencePrefix.trim()
                   ? { externalReferencePrefix: referencePrefix.trim() }
                   : {}),
@@ -651,6 +686,7 @@ export function ExternalOrdersPage() {
 
 export function ExternalSettlementsPage() {
   const auth = useAuth();
+  const isSuperAdmin = Boolean(auth.session?.permissions.includes('admin.super'));
   const canCreate = auth.can('vendor.external-orders.manage');
   const partners = usePartners();
   const vendors = useVendors();
@@ -733,7 +769,11 @@ export function ExternalSettlementsPage() {
     <Page
       eyebrow="Vendor"
       title="External partner settlements"
-      description="Settle generated external orders into the vendor settlement wallet. Settlement creation is critical: it needs a funding reference, recent MFA and two independent approvals, and the total is computed server-side from the claimed orders."
+      description={
+        isSuperAdmin
+          ? 'Settle generated external orders into the vendor settlement wallet. As super admin you can execute directly after MFA verification; the total is computed server-side from the claimed orders.'
+          : 'Settle generated external orders into the vendor settlement wallet. Settlement creation is critical: it needs a funding reference, recent MFA and two independent approvals, and the total is computed server-side from the claimed orders.'
+      }
       action={
         canCreate ? (
           <button className="button secondary" type="button" onClick={() => setStepUp(true)}>
@@ -931,7 +971,7 @@ export function ExternalSettlementsPage() {
                   setConfirming(true);
                 }}
               >
-                Create settlement (dual control)
+                {isSuperAdmin ? 'Create settlement' : 'Create settlement (dual control)'}
               </button>
             </div>
           </>
@@ -1024,9 +1064,13 @@ export function ExternalSettlementsPage() {
 
       {confirming && selected ? (
         <ReasonModal
-          title="Create external settlement — dual control"
-          description={`Settle ${(parsedQuantity ?? 0).toLocaleString()} orders (${moneyMinor(previewTotalMinor)} preview; server computes the final total) from batch ${selected.batchId.slice(0, 8)} into the vendor settlement wallet, funded by ${fundingReference.trim()}. This is a critical operation: after you submit, two independent approvals are required, then submit again with the identical payload — including the exact same business reason text below — to execute.`}
-          confirmLabel="Submit for dual approval / execute"
+          title={
+            isSuperAdmin
+              ? 'Create external settlement'
+              : 'Create external settlement — dual control'
+          }
+          description={`Settle ${(parsedQuantity ?? 0).toLocaleString()} orders (${moneyMinor(previewTotalMinor)} preview; server computes the final total) from batch ${selected.batchId.slice(0, 8)} into the vendor settlement wallet, funded by ${fundingReference.trim()}.${isSuperAdmin ? ' As super admin this executes directly after MFA verification.' : ' This is a critical operation: after you submit, two independent approvals are required, then submit again with the identical payload — including the exact same business reason text below — to execute.'}`}
+          confirmLabel={isSuperAdmin ? 'Execute settlement' : 'Submit for dual approval / execute'}
           error={error}
           onClose={() => setConfirming(false)}
           onSubmit={async (reason) => {
@@ -1044,6 +1088,7 @@ export function ExternalSettlementsPage() {
                   reason,
                 },
                 requesterId: auth.session?.user.id,
+                superAdminBypass: isSuperAdmin,
               });
               setConfirming(false);
               setMessage(
@@ -1066,13 +1111,13 @@ export function ExternalSettlementsPage() {
 
       {retryId ? (
         <ReasonModal
-          title={`Retry ${retryStatus === 'FAILED' ? 'failed' : 'pending'} settlement — dual control`}
+          title={`Retry ${retryStatus === 'FAILED' ? 'failed' : 'pending'} settlement${isSuperAdmin ? '' : ' — dual control'}`}
           description={`Re-attempt settlement ${retryId.slice(0, 8)} with its original idempotency key. ${
             retryStatus === 'FAILED'
               ? 'The credit was definitively rejected; its orders stay claimed by this settlement until a retry completes it — they cannot be settled by a new settlement.'
               : 'A pending settlement means the credit outcome was unknown — retry reconciles it, it never creates a second credit.'
-          } Retry is a critical operation: two independent approvals are required, then submit again with the identical payload — including the exact same business reason text — to execute.`}
-          confirmLabel="Submit for dual approval / execute"
+          }${isSuperAdmin ? ' As super admin this executes directly after MFA verification.' : ' Retry is a critical operation: two independent approvals are required, then submit again with the identical payload — including the exact same business reason text — to execute.'}`}
+          confirmLabel={isSuperAdmin ? 'Execute retry' : 'Submit for dual approval / execute'}
           error={error}
           onClose={() => setRetryId('')}
           onSubmit={async (reason) => {
@@ -1083,6 +1128,7 @@ export function ExternalSettlementsPage() {
                 reason,
                 payload: { settlementId: retryId, reason },
                 requesterId: auth.session?.user.id,
+                superAdminBypass: isSuperAdmin,
               });
               setRetryId('');
               setMessage(
